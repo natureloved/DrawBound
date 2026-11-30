@@ -23,6 +23,22 @@
  * box (or POST it as `txHex`) — DrawBound broadcasts it, then waits for the daemon
  * to report it committed.
  *
+ * Draw outputs are owned by the borrower's key, never by the vault P2TR
+ * address (`src/lib/tachi/draw-outputs.mts`): both the draw amount and the
+ * change are paid to the P2TR address derived from the vault's user key
+ * (`payments.p2tr({ pubkey: xOnly })`), so the minted VTXOs are spendable by
+ * the borrower with their own signature. A vault-address output mints a VTXO
+ * owned by the address's Taproot output key — a key nobody holds — which is
+ * how both live draws stranded their outputs; the builder refuses that shape
+ * outright and the daemon decode is checked for the same thing before the
+ * transaction is worth anything.
+ *
+ * Retries: if a broadcast's outcome is unknown, re-submit the EXACT same
+ * `txHex` bytes (the daemon treats a duplicate as accepted). Never rebuild
+ * or re-sign — a rebuild produces different bytes and a second transaction.
+ * The daemon does not enforce transfer nonces; replay protection comes from
+ * spending the input VTXOs.
+ *
  * This script fails closed on purpose. It never guesses an input, never signs with a
  * fallback nonce, and refuses to print a transaction the daemon cannot decode,
  * because every one of those shortcuts ends with a real testnet transaction that
@@ -54,6 +70,13 @@ import {
   type TaprootSigner,
 } from "@tachibtc/taurus-vault-core";
 import { WalletAggregator, BitcoinCoreRpcClient, Keystore, getNetwork } from "@tachibtc/taurus-wallet-aggregator";
+import {
+  assertDrawOutputOwners,
+  assertNoVaultAddressOutput,
+  borrowerP2trAddress,
+  buildDrawOutputs,
+  p2trOutputKeyHex,
+} from "../src/lib/tachi/draw-outputs.mts";
 
 const NETWORK = (process.env.TACHI_NETWORK === "regtest" ? "regtest" : "signet") as "signet" | "regtest";
 const DAEMON_BASE = (process.env.TACHI_BASE_URL || `https://rpc-${NETWORK}.tachibtc.com`).replace(/\/+$/, "");
@@ -224,9 +247,28 @@ async function main(): Promise<void> {
   }
 
   const changeSats = inputValSats - amountSats - feeSats;
-  const recipientAddr = process.argv[6] || vault.p2tr.address;
 
-  console.error(`building for vault ${vault.p2tr.address}: ${amountSats} sats out, ${changeSats} change, ${feeSats} fee`);
+  // The borrower owns this transfer: the draw amount and the change are both
+  // paid to the P2TR address derived from the vault's user key
+  // (`payments.p2tr({ pubkey: xOnly })`), so the minted VTXOs are spendable
+  // by the borrower with their own signature. The old default paid the vault
+  // P2TR address instead — its Taproot output key is held by nobody — which
+  // is how both live draws stranded their outputs. An explicit recipient may
+  // replace the draw address only; the change always goes to the borrower.
+  const borrowerXOnlyHex = Buffer.from(vault.userKey.xOnly).toString("hex");
+  const borrowerAddress = borrowerP2trAddress(borrowerXOnlyHex, NETWORK);
+  const recipientAddr = process.argv[6] || borrowerAddress;
+  const psbtOutputs = buildDrawOutputs({
+    drawAddress: recipientAddr,
+    changeAddress: borrowerAddress,
+    amountSats,
+    changeSats,
+  });
+  assertNoVaultAddressOutput(psbtOutputs, vault.p2tr.address);
+
+  console.error(
+    `building for vault ${vault.p2tr.address}: ${amountSats} sats out to ${recipientAddr}, ${changeSats} change to borrower ${borrowerAddress}, ${feeSats} fee`,
+  );
 
   const psbtInputs = [
     {
@@ -236,10 +278,6 @@ async function main(): Promise<void> {
       scriptPubKey: Buffer.from(vault.p2tr.output).toString("hex"),
       vtxoId: inputVtxoId,
     },
-  ];
-  const psbtOutputs = [
-    { address: recipientAddr, valueSats: amountSats },
-    { address: vault.p2tr.address, valueSats: changeSats },
   ];
 
   const built = buildVtxoPsbt({ vault, inputs: psbtInputs, outputs: psbtOutputs, feeSats });
@@ -309,6 +347,17 @@ async function main(): Promise<void> {
   if (decoded.vin.some((input) => input.valueSats < amountSats)) {
     fail("a decoded input is smaller than the amount being moved");
   }
+  // Every output must be owned by the borrower (or the explicit recipient) —
+  // a vault output key here means the builder paid a vault address despite
+  // the guards above, so the build stops before broadcast.
+  const expectedOwners = psbtOutputs.map((output) =>
+    output.address.toLowerCase() === borrowerAddress.toLowerCase() ? borrowerXOnlyHex : p2trOutputKeyHex(output.address),
+  );
+  try {
+    assertDrawOutputOwners(decoded.vout, expectedOwners);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   // sha256 of the wire bytes, for comparing the hex you built with the hex you
   // pasted into the terminal. This is NOT the txid: the daemon assigns that on
   // broadcast, and DrawBound reports it on the transition.
@@ -321,6 +370,8 @@ async function main(): Promise<void> {
         network: NETWORK,
         daemon: DAEMON_BASE,
         vaultRef: vault.p2tr.address,
+        borrowerAddress,
+        borrowerXOnlyKey: borrowerXOnlyHex,
         fundingTxid,
         fundingVout: vout,
         inputVtxoId: inputVtxoId.toString("hex"),
@@ -341,7 +392,8 @@ async function main(): Promise<void> {
         ...(finalizedHex ? { finalizedWireHex: finalizedHex } : {}),
         txHex,
         instructions:
-          "Paste txHex into the DrawBound terminal's Advanced box and execute the action. DrawBound decodes it again, broadcasts, and only then waits for the daemon to report it committed.",
+          "Paste txHex into the DrawBound terminal's Advanced box and execute the action. DrawBound decodes it again, broadcasts, and only then waits for the daemon to report it committed. " +
+          "If the broadcast outcome is unknown, re-submit this exact txHex — never rebuild or re-sign; a rebuild produces different bytes and a second transaction.",
       },
       bigintReplacer,
       2,

@@ -146,7 +146,13 @@ const built = buildVtxoPsbt({
   inputs: [{ txid: deposit.txid, vout: 0, valueSats: 100_000n, scriptPubKey: vault.p2tr.output.toString("hex") }],
   outputs: [
     { address: receiverAddr, valueSats: 40_000n },
-    { address: vault.p2tr.address, valueSats: 59_000n }, // change
+    // Change goes to the BORROWER's key address — never to vault.p2tr.address.
+    // A vault-address output mints a VTXO owned by the address's Taproot output
+    // key, which nobody holds: both live draws stranded their outputs this way
+    // (1,000-sat draws + 7,990-sat change, all unrecoverable). The builder
+    // derives the borrower address as payments.p2tr({ pubkey: vault.userKey.xOnly })
+    // and refuses any vault-address output; see src/lib/tachi/draw-outputs.mts.
+    { address: borrowerAddr, valueSats: 59_000n }, // change
   ],
   feeSats: 1_000n,
 });
@@ -182,8 +188,13 @@ const txHex = Buffer.from(encodeTachiTx(signed)).toString("hex");
 Build it without touching the network with `corepack pnpm live:build -- <fundingTxid> <amountSats>`
 (`scripts/build-transition.mts`): it verifies the daemon's chain id, checks the derived vault against
 `TACHI_VAULT_REF`, takes the fee from `/tachi_feeEstimate`, refuses to invent an input VTXO, refuses to
-sign with a nonce it could not read, and only prints `txHex` after `POST /tachi_txDecode` echoes back the
-nonce, fee, inputs and outputs it actually sees.
+sign with a nonce it could not read, pays the draw amount and the change to the borrower's key address
+(never a vault P2TR address — see `src/lib/tachi/draw-outputs.mts`), and only prints `txHex` after
+`POST /tachi_txDecode` echoes back the nonce, fee, inputs and outputs it actually sees, with every
+decoded output owner checked against the borrower key. If a broadcast's outcome is unknown, re-submit
+the exact same `txHex` bytes — never rebuild or re-sign, which produces different bytes and a second
+transaction (the daemon does not enforce transfer nonces; replay protection comes from spending the
+input VTXOs).
 
 Paste `txHex` into DrawBound's **Advanced** box in the Terminal UI (or supply it in `POST /api/{draw,repay,unlock}`). `LiveTachiAdapter.submitCreditTransition` then, in order:
 
@@ -219,3 +230,16 @@ Before any live write, record here: the exact official source URL, package/versi
 | Vault read method | `GET /tachi_vtxoLocked?vault=<p2tr>` via `getLockedVtxos` |
 
 > **Note (2026-11-13):** the "Live write executed" row above is now filled in with the verified signet transactions from the operator run of 2026-11-12/13 (draw `20C3AA58…`, lock `afe0267b…`, deposits and registrations with hashes, daemon confirmations, epochs, and L1 heights). The 2026-10-16 commit-message claim of a real broadcast credit transition remains unverified separately: no transaction hash exists anywhere in this repo for it, and it must not be conflated with the verified 2026-11-12/13 transactions recorded here. The daemon snapshot in the table (2026-11-06: version 0.39.0, chain `tachi-signet-1`, synced, height ~1,604,061, 7/7 validators, quorum 5/7) predates the live writes; daemon height at the draw was ~1,702,555 (live:check) with ledger epoch 1717689.
+
+### X-only-key draw fix — proof run 2026-11-30
+
+Both live draws (13 Nov `20C3AA58…`, 20 Nov `b943e459…`) paid the draw and change outputs to the operator vault's P2TR address, so their outputs are owned by the address's Taproot output key — a key nobody holds — and are stranded (1,000-sat draws `d9a74543…`, `c3dea8f2…`; 7,990-sat change `fae093ac…`, `ef27747f…`). The fix, same as SatsLoom's x-only-key fix: the draw builder (`scripts/build-transition.mts`, rules in `src/lib/tachi/draw-outputs.mts`) pays the draw amount AND the change to the P2TR address derived from the vault's user key (`payments.p2tr({ pubkey: vault.userKey.xOnly })`), refuses any vault-address output, and checks the daemon decode's output owners against the borrower key before broadcast. Retries re-submit the exact same `txHex` bytes, never rebuild or re-sign (the daemon does not enforce transfer nonces; replay protection comes from spending the input VTXOs).
+
+Proof run, signet 2026-11-30 (all verified on the daemon and, for the draw, on the Tachi Explorer):
+
+- **Deposit:** 50,000 sats, P2WPKH → vault P2TR, tx `f906f650601cbfcda7f470b50ab74fb289f6a767093603b9450b40b64bae747c`, confirmed signet block 333175 (21:47 UTC; signet mined no block for ~30 minutes before it). Registration (`TxVaultOpen`) committed epoch 2012003, minting spendable VTXO `24502b425b56df11f2fbd178fd0b621253be64fee1169cbb2ee6d5e85e0ab649` (9,990 sats, owner = borrower key `4bd9735d…73db7`); the locked collateral VTXO `8bdab9e7…` (9,990 sats) was untouched.
+- **Draw (third on this position):** transfer `AE759F6223B65B09B1AF3132247127326281D408E8AB34C55198FA7FC4BF92B1`, committed, code 0, epoch 2012088; 1,000 sats out / 7,990 change / 1,000 fee; both outputs owned by the borrower key `4bd9735d…73db7` (daemon decode and Explorer agree). App receipt `rcpt_242fe333-5c67-4d43-b3bc-940e108f1efb` (ALLOW); position ACTIVE, nonce 3, debtUnits 300, drawCount 3, health 333%.
+- **Borrower spend (the loop closes):** borrower-key-signed transfer `C5A1765429963F8F0948F185CF7F89067C2E1C0445564B737510727F0981CE18`, committed, code 0, epoch 2012103, fee 1 sat, paying 999 sats to a fresh recipient key `14a25b03…`; input VTXO `035b29d3…` (the draw's 1,000-sat output) now spent=true; new VTXO `9d27a6ad0962081e4c87e29df6a3f39542c02a150d58690ba3dbec94cadd12a2` (999 sats, owner = recipient key, unspent). The borrower received spendable sats and spent them with their own key — no quorum, no CSV exit.
+- **Second draw from the same deposit (ledger-level):** the app DENIED the second draw on its per-position draw cap (`MAX_DRAWS_PER_POSITION`, drawCount 3 — receipt `rcpt_977cad94-db29-4e6b-b44f-d59ffcd5fafc`, position FROZEN), so the app recorded nothing for it. The built transfer was broadcast directly via the daemon instead: `BDD675986195EEA38F4EBF212CBDAF20421786FF1AC445E6FED16DFCB9DD0D3A`, committed, code 0, epoch 2012119; input = the first draw's 7,990-sat change VTXO `92d947d5…` (now spent); outputs 1,000 sats (`e1bd354d…`) and 5,990 sats (`85b2be81…`), both owned by the borrower key, unspent. One 50,000-sat deposit funded two draws at the ledger level — the one-deposit-one-draw limit is gone. The remaining limit is the product's own per-position draw cap (3), not the ledger.
+
+Note the fee asymmetry found during the run: the vault-core fee estimate recommends 1,000 sats (the draw builder's floor), while the daemon's actual minimum is 1 sat — every SatsLoom x-only transfer and the borrower spend above committed with a 1-sat fee. A 1,000-sat VTXO therefore cannot cover the builder's 1,000-sat fee; the borrower spend paid the proven 1-sat minimum.

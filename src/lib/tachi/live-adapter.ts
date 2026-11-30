@@ -375,7 +375,10 @@ export class LiveTachiAdapter implements TachiAdapter {
     if (!confirmed.committed) {
       throw new TachiLiveError(
         `Broadcast accepted but not observed committed within ${env.liveConfirmTimeoutMs()}ms (tx ${txHash}); ` +
-          "the transaction may still commit — reconcile it before submitting another transition for this position",
+          "the transaction may still commit — reconcile it before submitting another transition for this position. " +
+          "A retry must re-submit the exact same txHex bytes (the daemon treats a duplicate as accepted); never rebuild " +
+          "or re-sign, which produces different bytes and a second transaction — the daemon does not enforce transfer " +
+          "nonces, so replay protection comes from spending the input VTXOs.",
         { code: "UNCONFIRMED", txHash },
       );
     }

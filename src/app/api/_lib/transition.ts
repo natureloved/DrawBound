@@ -17,7 +17,11 @@ import type { TachiTransitionReceipt } from "@/lib/tachi/adapter";
  *    different fact from "the daemon rejected it": the first may still become a
  *    real on-chain transition, so the caller must journal the hash and never
  *    re-broadcast the same transition blindly. A rejection carries no hash and is
- *    safe to retry with a corrected transaction.
+ *    safe to retry with a corrected transaction. A retry of an ambiguous
+ *    broadcast must re-submit the exact same txHex bytes (the daemon treats a
+ *    duplicate as accepted) and never rebuild or re-sign: a rebuild produces
+ *    different bytes and a second transaction, and the daemon does not enforce
+ *    transfer nonces — replay protection comes from spending the input VTXOs.
  */
 export type TransitionOutcome =
   | { ok: true; transition: TachiTransitionReceipt }

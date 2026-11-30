@@ -2,3 +2,12 @@ allowBuilds:
   esbuild: true
   sharp: true
   unrs-resolver: true
+
+# Pin bitcoinjs-lib to 7.0.1 for every consumer. 7.0.5 changed Psbt
+# behaviour (extractTransaction now requires UTXO input items via checkFees)
+# and breaks bip322-js's BIP-322 signing, which the ownership tests cover.
+# The x-only-key draw fix (src/lib/tachi/draw-outputs.mts) only needs the
+# payments.p2tr API, which is identical in 7.0.1. Revisit the pin only with
+# the ownership suite green on the newer version.
+overrides:
+  bitcoinjs-lib: 7.0.1

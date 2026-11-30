@@ -30,6 +30,7 @@
     "@tachibtc/taurus-vault-core": "0.3.4",
     "@tachibtc/taurus-wallet-aggregator": "0.4.5",
     "bip322-js": "^4.0.0",
+    "bitcoinjs-lib": "7.0.1",
     "motion": "^13.4.4",
     "next": "16.3.4",
     "react": "19.1.1",
