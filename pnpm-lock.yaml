@@ -13,10 +13,10 @@ overrides:
   semver@<6.3.2: 6.3.2
   tinypool@<2.1.2: 2.2.0
   cross-spawn@<7.1.1: 7.1.1
-  vite@>=7.0.0<7.3.8: 7.3.8
+  vite@<7.3.8: 7.3.8
   brace-expansion@<1.1.21: 1.1.21
-  brace-expansion@>=2.0.0<2.1.7: 2.1.7
-  brace-expansion@>=4.0.0<5.0.12: 5.0.12
+  brace-expansion@>=2.0.0 <2.1.7: 2.1.7
+  brace-expansion@>=4.0.0 <5.0.12: 5.0.12
   minimatch@<11.0.8: 11.0.8
   glob@<14.0.6: 14.0.6
   launch-editor@<2.14.2: 2.14.2
@@ -100,7 +100,7 @@ importers:
         version: 5.9.2
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@types/node@24.3.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))
+        version: 4.1.12(@types/node@24.3.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))
 
 packages:
 
@@ -1425,7 +1425,7 @@ packages:
     resolution: {integrity: sha512-fKShNpKZzupWZuY0z7egydvL0sqW4INEZBEExMBMAa6izlENEVHwoXgdaTCaBZ5fwlr4xf2o1wXC83n9RpO+NA==}
     peerDependencies:
       msw: ^2.4.9
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: 7.3.8
     peerDependenciesMeta:
       msw:
         optional: true
@@ -2914,8 +2914,8 @@ packages:
   varuint-bitcoin@2.0.1:
     resolution: {integrity: sha512-TTl5qSPJ3FzjuTHo0Ex9WUE3jTxnUsQHR38vIDhHApoVstzJK4gE20WqmTWOT5oo7ilvOSNejXt4CJrfDcqm5A==}
 
-  vite@7.3.6:
-    resolution: {integrity: sha512-4XP60spRGjSZFf1qYH+dJIkK2znL3zQfl9KkOV9MkkRR/3Dls0dxaBsQPTloEc5BLXWPL9vsOxopxyKoMmDueg==}
+  vite@7.3.8:
+    resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -2970,7 +2970,7 @@ packages:
       '@vitest/ui': 4.1.12
       happy-dom: '*'
       jsdom: '*'
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: 7.3.8
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -4048,7 +4048,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.3.0
       tinyrainbow: 3.2.1
-      vitest: 4.1.12(@types/node@24.3.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))
+      vitest: 4.1.12(@types/node@24.3.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))
 
   '@vitest/expect@4.1.12':
     dependencies:
@@ -4059,13 +4059,13 @@ snapshots:
       chai: 6.3.0
       tinyrainbow: 3.2.1
 
-  '@vitest/mocker@4.1.12(vite@7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))':
+  '@vitest/mocker@4.1.12(vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5)
+      vite: 7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5)
 
   '@vitest/pretty-format@4.1.12':
     dependencies:
@@ -5927,7 +5927,7 @@ snapshots:
     dependencies:
       uint8array-tools: 0.0.10
 
-  vite@7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5):
+  vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -5942,10 +5942,10 @@ snapshots:
       lightningcss: 1.32.0
       tsx: 4.20.5
 
-  vitest@4.1.12(@types/node@24.3.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5)):
+  vitest@4.1.12(@types/node@24.3.0)(@vitest/coverage-v8@4.1.12)(vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))
+      '@vitest/mocker': 4.1.12(vite@7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
@@ -5962,7 +5962,7 @@ snapshots:
       tinyexec: 1.5.1
       tinyglobby: 0.2.17
       tinyrainbow: 3.2.1
-      vite: 7.3.6(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5)
+      vite: 7.3.8(@types/node@24.3.0)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.20.5)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 24.3.0
