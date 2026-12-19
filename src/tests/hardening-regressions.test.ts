@@ -29,7 +29,8 @@ import { connectVault, positionIdForVault, transitionFingerprint, withPositionLo
 import { assertWritePolicy } from "@/lib/security/policy";
 import { redactSecret } from "@/lib/security/redact";
 import { safeEqual } from "@/lib/auth/sessions";
-import { generateSessionKeypair } from "@/lib/wallet/canonical";
+import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
+import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { canTransition } from "@/lib/domain/state-machine";
 
@@ -58,7 +59,13 @@ async function call(handler: (r: Request) => Promise<Response>, request: Request
 
 async function connect(vaultRef: string) {
   const kp = generateSessionKeypair();
-  const res = await call(connectPost, req("/api/wallet/connect", { body: { vaultRef, sessionPublicKey: kp.publicKey } }));
+  const possession = issuePossessionChallenge(vaultRef, kp.publicKey);
+  const res = await call(connectPost, req("/api/wallet/connect", { body: {
+    vaultRef,
+    sessionPublicKey: kp.publicKey,
+    possessionNonce: possession.nonce,
+    possessionSignature: signCanonical(possession.challenge, kp.privateKey),
+  } }));
   const token = String(res.json.sessionToken ?? "");
   return { ...kp, vaultRef, token, positionId: String((res.json as { position?: { id: string } }).position?.id ?? ""), status: res.status, json: res.json };
 }
@@ -259,9 +266,15 @@ describe("connect route ownership proof matches the vault page's field names", (
 
   async function connectWithProof(body: Record<string, unknown>) {
     const kp = generateSessionKeypair();
+    const possession = issuePossessionChallenge(String(body.vaultRef), kp.publicKey);
     return call(
       connectPost,
-      req("/api/wallet/connect", { body: { sessionPublicKey: kp.publicKey, ...body } }),
+      req("/api/wallet/connect", { body: {
+        sessionPublicKey: kp.publicKey,
+        possessionNonce: possession.nonce,
+        possessionSignature: signCanonical(possession.challenge, kp.privateKey),
+        ...body,
+      } }),
     );
   }
 

@@ -24,7 +24,15 @@ async function main() {
   const noAuth = await fetch(`${BASE}/api/draw`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount: 100, nonce: 0, signature: "ab".repeat(64) }) });
   assert(noAuth.status === 401, "draw without session -> 401");
 
-  const connectRes = await fetch(`${BASE}/api/wallet/connect`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ vaultRef, sessionPublicKey: pub }) });
+  const challengeRes = await fetch(`${BASE}/api/wallet/challenge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ vaultRef, sessionPublicKey: pub }) });
+  const challenge = await j(challengeRes);
+  assert(challengeRes.status === 200 && challenge.possession?.challenge, "possession challenge issued");
+  const connectRes = await fetch(`${BASE}/api/wallet/connect`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+    vaultRef,
+    sessionPublicKey: pub,
+    possessionNonce: challenge.possession.nonce,
+    possessionSignature: sign(challenge.possession.challenge),
+  }) });
   const connect = await j(connectRes);
   assert(connectRes.status === 200 && connect.ok === true, `connect ok (liveReadOk=${connect.liveReadOk}, lockedSats=${connect.lockedSats}, proofSource=${connect.proofSource})`);
   // The token is `<base64url payload>.<HMAC>`, not a fixed-length opaque string:

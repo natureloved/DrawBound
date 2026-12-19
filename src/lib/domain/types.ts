@@ -89,5 +89,46 @@ export interface SeenTxRecord {
   positionId: string;
   action: Action;
   amount: number;
+  /** Position nonce the claim was made under, when known. */
+  nonce?: number;
   createdAt: string;
+}
+
+export type TransitionJournalStatus =
+  /** Persisted before broadcast; outcome unknown if the process dies here. */
+  | "PREPARED"
+  /** Daemon accepted the broadcast; local commit has not landed yet. */
+  | "BROADCAST"
+  /** Broadcast submitted but inclusion unconfirmed. */
+  | "PENDING"
+  /** Recovery found an unresolved journal and froze the position. */
+  | "RECONCILE_REQUIRED";
+
+/**
+ * Write-ahead journal for one live transition.
+ *
+ * The entry is durably persisted BEFORE the transaction is broadcast. A crash
+ * between broadcast and the local position commit therefore leaves evidence:
+ * on the next load, recovery either proves the commit landed (nonce advanced
+ * or an ALLOW receipt carries the hash) and clears the entry, or freezes the
+ * position and records a reconciliation receipt so the transition can never
+ * be blindly re-broadcast as a second, different transaction.
+ */
+export interface TransitionJournalEntry {
+  /** SHA-256 of the idempotency fingerprint; the storage key. */
+  id: string;
+  /** Idempotency fingerprint of the signed request that owns this entry. */
+  fingerprint: string;
+  positionId: string;
+  vaultRef: string;
+  action: Action;
+  amount: number;
+  nonce: number;
+  /** SHA-256 of the txHex bytes, when a real transaction was submitted. */
+  txFingerprint?: string;
+  txHash?: string;
+  transitionRef?: string;
+  status: TransitionJournalStatus;
+  createdAt: string;
+  updatedAt: string;
 }

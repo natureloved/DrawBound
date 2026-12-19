@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Address, Signer, Verifier } from "bip322-js";
 import { isP2trAddress as isP2trDecoded } from "@/lib/wallet/bech32";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 
 /**
  * BIP-322 vault ownership proof.
@@ -30,7 +31,7 @@ export function ownershipChallengeMessage(vaultRef: string, nonce: string): stri
   if (!/^[0-9a-f]{16,64}$/.test(nonce)) {
     throw new Error("ownership nonce must be 8-32 bytes of hex");
   }
-  return `DrawBound:v1:ownership:${vaultRef}:${nonce}`;
+  return `DrawBound:v1:ownership:${canonicalVaultRef(vaultRef)}:${nonce}`;
 }
 
 function sweepExpired(now = Date.now()): void {
@@ -48,12 +49,16 @@ export interface IssuedChallenge {
 /** Issue a single-use ownership challenge bound to a vault ref. */
 export function issueOwnershipChallenge(vaultRef: string, now = Date.now()): IssuedChallenge {
   sweepExpired(now);
-  if (CHALLENGES.size >= MAX_TRACKED_CHALLENGES) sweepExpired(now);
+  if (CHALLENGES.size >= MAX_TRACKED_CHALLENGES) {
+    const ordered = [...CHALLENGES.entries()].sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+    for (const [old] of ordered.slice(0, CHALLENGES.size - MAX_TRACKED_CHALLENGES + 1)) CHALLENGES.delete(old);
+  }
+  const canonical = canonicalVaultRef(vaultRef);
   const nonce = randomBytes(16).toString("hex");
   const expiresAt = now + OWNERSHIP_CHALLENGE_TTL_MS;
-  CHALLENGES.set(nonce, { vaultRef, expiresAt });
+  CHALLENGES.set(nonce, { vaultRef: canonical, expiresAt });
   return {
-    challenge: ownershipChallengeMessage(vaultRef, nonce),
+    challenge: ownershipChallengeMessage(canonical, nonce),
     nonce,
     expiresAt: new Date(expiresAt).toISOString(),
   };
@@ -76,9 +81,9 @@ export function consumeOwnershipChallenge(
     CHALLENGES.delete(nonce);
     return null;
   }
-  if (record.vaultRef !== vaultRef) return null;
+  if (record.vaultRef !== canonicalVaultRef(vaultRef)) return null;
   CHALLENGES.delete(nonce);
-  return ownershipChallengeMessage(vaultRef, nonce);
+  return ownershipChallengeMessage(record.vaultRef, nonce);
 }
 
 /** Test helper: drop every issued challenge. */
@@ -97,7 +102,7 @@ export function verifyOwnershipSignature(input: {
 }): boolean {
   try {
     return Verifier.verifySignature(
-      input.ownershipAddress,
+      canonicalVaultRef(input.ownershipAddress),
       input.challengeMessage,
       input.signatureBase64,
       true,
@@ -162,14 +167,14 @@ export async function ownershipBoundToVault(input: {
   pinnedAddress?: string;
   daemonLookup?: (ownershipAddress: string) => Promise<string[]>;
 }): Promise<boolean> {
-  const wanted = input.ownershipAddress.toLowerCase();
-  const envBound = input.envBindings?.[input.vaultRef];
-  if (envBound) return envBound.toLowerCase() === wanted;
-  if (input.pinnedAddress) return input.pinnedAddress.toLowerCase() === wanted;
+  const wanted = canonicalVaultRef(input.ownershipAddress);
+  const envBound = input.envBindings?.[canonicalVaultRef(input.vaultRef)];
+  if (envBound) return canonicalVaultRef(envBound) === wanted;
+  if (input.pinnedAddress) return canonicalVaultRef(input.pinnedAddress) === wanted;
   if (input.daemonLookup) {
     try {
       const vaults = await input.daemonLookup(input.ownershipAddress);
-      return vaults.some((v) => v.toLowerCase() === input.vaultRef.toLowerCase());
+      return vaults.some((v) => canonicalVaultRef(v) === canonicalVaultRef(input.vaultRef));
     } catch {
       return false;
     }

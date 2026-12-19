@@ -5,6 +5,7 @@ import { policy } from "@/lib/security/policy";
 import { redactSecret } from "@/lib/security/redact";
 import { isSyntheticTransition } from "@/lib/wallet/transition-builder";
 import { decodeSegwitAddress } from "@/lib/wallet/bech32";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 import { TachiLiveError, isTachiLiveError, errorMessage } from "./errors";
 import {
   assertAttested,
@@ -166,7 +167,7 @@ export class LiveTachiAdapter implements TachiAdapter {
       throw new TachiLiveError("Live operation requires the transition's vaultRef so the allowlist can bind it", { code: "POLICY" });
     }
     const allowed = env.allowedVaultRefs();
-    if (allowed.length > 0 && !allowed.includes(vaultRef)) {
+    if (allowed.length > 0 && !allowed.includes(canonicalVaultRef(vaultRef))) {
       throw new TachiLiveError(`Vault ${vaultRef} is not in ALLOWED_VAULT_REFS; refusing live operation`, { code: "POLICY" });
     }
     // An allowlisted-but-foreign address is the mistake this catches: the daemon
@@ -185,7 +186,8 @@ export class LiveTachiAdapter implements TachiAdapter {
    * different facts with different remedies, and collapsing them is how a live
    * position ends up sized on a number nobody read.
    */
-  async readVault(vaultRef: string): Promise<LiveVaultRead> {
+  async readVault(vaultRefInput: string): Promise<LiveVaultRead> {
+    const vaultRef = canonicalVaultRef(vaultRefInput);
     this.assertVaultBinding(vaultRef);
     const attestation = await this.attest();
     let payload: unknown;
@@ -214,7 +216,7 @@ export class LiveTachiAdapter implements TachiAdapter {
   }
 
   async createVault(input: { owner: string; collateralSats: number }): Promise<{ vaultRef: string }> {
-    const configured = process.env.TACHI_VAULT_REF?.trim();
+    const configured = process.env.TACHI_VAULT_REF?.trim() ? canonicalVaultRef(process.env.TACHI_VAULT_REF) : undefined;
     if (!configured) {
       throw new TachiLiveError(
         "Live vault creation requires a funded signet vault. Set TACHI_VAULT_REF to a real TAURUS P2TR address; " +

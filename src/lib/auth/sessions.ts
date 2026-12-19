@@ -1,4 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 import { env } from "@/lib/config/env";
 import { isHex } from "@/lib/wallet/canonical";
 
@@ -65,10 +68,68 @@ const SWEEP_INTERVAL_MS = 60_000;
 // docs/deployment.md.
 const revokedTokens = new Map<string, number>();
 
-// Tokens still carry the epoch they were minted in (payload shape is stable),
-// but the epoch is no longer advanced: it stays 0 and the check below is a
-// no-op guard for any token minted before this change.
-const sessionEpoch = 0;
+// Session epoch: reset advances it, revoking every token minted before the
+// reset, including stateless HMAC tokens a fresh container would otherwise
+// re-admit against the wiped store. The epoch is persisted next to the store
+// whenever DATA_DIR is declared (Docker/Fly), so revocation also survives a
+// restart; without DATA_DIR the deployment is ephemeral and the in-memory
+// epoch is all that can exist. A corrupt epoch file fails closed.
+let sessionEpoch = 0;
+let epochLoaded = false;
+
+function epochFile(): string | null {
+  const dir = process.env.DATA_DIR?.trim();
+  return dir ? path.join(dir, "session-epoch.json") : null;
+}
+
+function currentEpoch(): number {
+  if (epochLoaded) return sessionEpoch;
+  epochLoaded = true;
+  const file = epochFile();
+  if (!file) return sessionEpoch;
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return sessionEpoch;
+    throw error;
+  }
+  const parsed = JSON.parse(raw) as { epoch?: unknown };
+  if (!Number.isInteger(parsed.epoch) || (parsed.epoch as number) < 0) {
+    throw new Error(`Corrupt session epoch file at ${file}; refusing to admit session tokens`);
+  }
+  sessionEpoch = Math.max(sessionEpoch, parsed.epoch as number);
+  return sessionEpoch;
+}
+
+function persistEpoch(): void {
+  const file = epochFile();
+  if (!file) return;
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tempPath = `${file}.tmp-${process.pid}`;
+  writeFileSync(tempPath, JSON.stringify({ epoch: sessionEpoch }), "utf-8");
+  renameSync(tempPath, file);
+}
+
+/** Current session epoch (tokens minted in older epochs are revoked). */
+export function currentSessionEpoch(): number {
+  return currentEpoch();
+}
+
+/**
+ * Revoke every live session by advancing the epoch. Used by reset: clearing
+ * the in-memory map alone left stateless HMAC tokens valid against the
+ * freshly wiped store. Throws when the new epoch cannot be persisted to a
+ * declared DATA_DIR, so the caller can abort before wiping anything.
+ */
+export function revokeAllSessions(): number {
+  sessionEpoch = currentEpoch() + 1;
+  epochLoaded = true;
+  sessions.clear();
+  revokedTokens.clear();
+  persistEpoch();
+  return sessionEpoch;
+}
 
 function revokedFingerprint(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
@@ -166,17 +227,17 @@ function verifyToken(token: string): Session | undefined {
     if (typeof expiresAt !== "number" || expiresAt <= now) return undefined;
     // A revoked token must not be resurrected by the stateless fallback: its
     // epoch is older than the current one, so it is refused here too.
-    if (typeof epoch !== "number" || epoch < sessionEpoch) return undefined;
+    if (typeof epoch !== "number" || epoch < currentEpoch()) return undefined;
 
     return {
       token,
-      vaultRef: String(vaultRef),
+      vaultRef: canonicalVaultRef(String(vaultRef)),
       positionId: String(positionId),
       publicKey: String(publicKey),
       createdAt: Number(createdAt),
       expiresAt: Number(expiresAt),
       ownershipVerified: Boolean(ownershipVerified),
-      ...(ownershipAddress ? { ownershipAddress: String(ownershipAddress) } : {}),
+      ...(ownershipAddress ? { ownershipAddress: canonicalVaultRef(String(ownershipAddress)) } : {}),
       epoch: Number(epoch),
     };
   } catch {
@@ -197,14 +258,14 @@ export function createSession(input: {
   }
   const now = Date.now();
   const sessionBase = {
-    vaultRef: input.vaultRef,
+    vaultRef: canonicalVaultRef(input.vaultRef),
     positionId: input.positionId,
     publicKey: input.publicKey.toLowerCase(),
     createdAt: now,
     expiresAt: now + (input.ttlMs ?? env.sessionTtlMs()),
     ownershipVerified: Boolean(input.ownershipVerified),
-    epoch: sessionEpoch,
-    ...(input.ownershipVerified && input.ownershipAddress ? { ownershipAddress: input.ownershipAddress } : {}),
+    epoch: currentEpoch(),
+    ...(input.ownershipVerified && input.ownershipAddress ? { ownershipAddress: canonicalVaultRef(input.ownershipAddress) } : {}),
   };
   const token = signToken(sessionBase);
   const session: Session = { ...sessionBase, token };
@@ -234,7 +295,7 @@ export function getSession(token: string | null | undefined): Session | undefine
   }
   // Defence in depth: the map path must honour the epoch too, in case a revoked
   // token was still cached here from before the revocation.
-  if (session.epoch < sessionEpoch) {
+  if (session.epoch < currentEpoch()) {
     sessions.delete(token);
     return undefined;
   }
@@ -258,7 +319,7 @@ export function sessionCount(): number {
   return sessions.size;
 }
 
-/** Test helper: drop every session and every revocation record. */
+/** Test helper: drop the in-memory map only, simulating a container restart. */
 export function clearSessions(): void {
   sessions.clear();
   revokedTokens.clear();

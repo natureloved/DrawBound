@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Address } from "bip322-js";
 import { schnorr } from "@noble/curves/secp256k1.js";
+import { guardRateLimit } from "@/app/api/_lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,10 @@ export const dynamic = "force-dynamic";
  * (0 debt, 0 draws, fresh 5,000 sats collateral) so multiple visitors never
  * collide on the shared demo vault.
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const limited = guardRateLimit(request);
+  if (limited) return limited;
+
   const priv = new Uint8Array(32);
   crypto.getRandomValues(priv);
   const pub = schnorr.getPublicKey(priv);

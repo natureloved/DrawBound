@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { connectVault, getPosition, listPositions, positionIdForVault, savePosition } from "@/lib/store";
+import { connectVault, countPositions, getPosition, listPositions, positionIdForVault, savePosition, withPositionLock } from "@/lib/store";
 import { assertWritePolicy } from "@/lib/security/policy";
 import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
 import { readTachiSnapshot } from "@/lib/tachi/read-only";
-import { resolveSession, guardRateLimit, readJsonBody, badRequest, forbidden, unauthorized, hasAdminToken } from "@/app/api/_lib/http";
+import { resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, badRequest, forbidden, unauthorized, hasAdminToken, parsePageParams, storageUnavailable } from "@/app/api/_lib/http";
+import { canonicalVaultRef } from "@/lib/wallet/address";
+import { isDemoVault } from "@/lib/demo";
 import { calculateCreditLimit } from "@/lib/domain/covenant";
 import { env } from "@/lib/config/env";
 import type { CreditPosition } from "@/lib/domain/types";
@@ -20,12 +22,13 @@ export const dynamic = "force-dynamic";
  * A position carries collateral, debt, proof digests and transition refs, so an
  * anonymous listing would expose every caller's credit standing.
  */
-export async function GET(request: Request) {
+async function getHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
   const url = new URL(request.url);
-  const vault = url.searchParams.get("vault");
+  const vaultParam = url.searchParams.get("vault");
+  const vault = vaultParam ? canonicalVaultRef(vaultParam) : null;
   const id = url.searchParams.get("id");
   const session = resolveSession(request);
   const admin = hasAdminToken(request);
@@ -65,17 +68,32 @@ export async function GET(request: Request) {
       }
       // A failed live read must not mint a fresh zero-collateral position either:
       // there is nothing to restore, so report the degradation instead.
-      if (!rehydrationFailed) position = await connectVault(session.vaultRef, collateral);
+      if (!rehydrationFailed) {
+        // Rehydrate into the session own position id. Omitting it used to
+        // fall back to the shared vault-derived id, collapsing every demo
+        // visitor into one shared position after a cold start.
+        const demo = session.positionId.startsWith("pos_demo_") || (isDemoVault(session.vaultRef) && !isLiveMode());
+        position = await connectVault(session.vaultRef, collateral, undefined, {
+          positionId: session.positionId,
+          demo,
+          sessionPublicKey: session.publicKey,
+          ownershipAddress: session.ownershipAddress,
+        });
+      }
     }
   }
 
-  // The full list is admin-only; an ordinary caller gets only their own position.
-  const positions = admin ? await listPositions() : [];
+  // The full list is admin-only and paginated; an ordinary caller gets only
+  // their own position.
+  const page = parsePageParams(url);
+  const positions = admin ? await listPositions(page) : [];
+  const totalPositions = admin ? await countPositions() : undefined;
 
   return NextResponse.json(
     {
       position,
       positions,
+      ...(admin ? { pagination: { ...page, total: totalPositions, returned: positions.length } } : {}),
       adapterMode: isLiveMode() ? "live" : "fixture",
       ownershipVerified: session?.ownershipVerified ?? null,
       ...(rehydrationFailed
@@ -90,7 +108,7 @@ export async function GET(request: Request) {
  * POST /api/positions — open a new (testnet-capped) position via the adapter.
  * Primarily a demo/seed path; the production onboarding route is /api/wallet/connect.
  */
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
@@ -109,9 +127,9 @@ export async function POST(request: Request) {
   }
 
   const owner = typeof body.owner === "string" && body.owner.trim() ? body.owner.trim() : "demo";
-  const { vaultRef } = await getTachiAdapter().createVault({ owner, collateralSats });
+  const created = await getTachiAdapter().createVault({ owner, collateralSats });
+  const vaultRef = canonicalVaultRef(created.vaultRef);
   const id = positionIdForVault(vaultRef);
-  if (await getPosition(id)) return badRequest("A position already exists for this vault");
 
   const position: CreditPosition = {
     id,
@@ -125,6 +143,19 @@ export async function POST(request: Request) {
     drawCount: 0,
     nonce: 0,
   };
-  await savePosition(position);
-  return NextResponse.json({ position, adapterMode: isLiveMode() ? "live" : "fixture" });
+  // Create under the position lock with the existence check inside it, so
+  // two concurrent seeds cannot both pass and overwrite each other.
+  return withPositionLock(id, async () => {
+    if (await getPosition(id)) return badRequest("A position already exists for this vault");
+    try {
+      await savePosition(position);
+    } catch (error) {
+      return storageUnavailable(error);
+    }
+    return NextResponse.json({ position, adapterMode: isLiveMode() ? "live" : "fixture" });
+  });
 }
+
+export const GET = withStorageErrorHandling(getHandler);
+
+export const POST = withStorageErrorHandling(postHandler);

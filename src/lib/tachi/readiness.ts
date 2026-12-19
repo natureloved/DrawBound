@@ -10,6 +10,7 @@ import { env } from "@/lib/config/env";
 import { policy } from "@/lib/security/policy";
 import { checkVaultRef, expectedChainId, attestDaemonNetwork, summarizeLockedVtxos, type DaemonAttestation } from "./signet";
 import { createLiveChainClient, type LiveChainClient } from "./live-client";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 
 export interface ReadinessCheck {
   id: string;
@@ -220,7 +221,7 @@ export async function probeReadiness(options: { client?: LiveChainClient; vaultR
     }),
   );
 
-  const vaultRef = (options.vaultRef ?? process.env.TACHI_VAULT_REF ?? "").trim();
+  const vaultRef = canonicalVaultRef(options.vaultRef ?? process.env.TACHI_VAULT_REF ?? "");
   if (vaultRef && attestation.ok) {
     try {
       const summary = summarizeLockedVtxos(await client.getLockedVtxos(vaultRef));

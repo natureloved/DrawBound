@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { readTachiSnapshot, type TachiReadOnlySnapshot } from "@/lib/tachi/read-only";
 import { configReadiness, probeReadiness } from "@/lib/tachi/readiness";
-import { guardRateLimit, hasAdminToken, resolveSession, unauthorized } from "@/app/api/_lib/http";
+import { guardRateLimit, hasAdminToken, unauthorized } from "@/app/api/_lib/http";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,9 @@ export const dynamic = "force-dynamic";
  * - Unauthenticated callers get a redacted subset only: `{ status, network,
  *   synced, observedAt }` plus the config-only readiness checklist.
  * - The full snapshot, a `?vault=` lookup (locked amounts are position data),
- *   and `?probe=1` require a session token or an admin token.
+ *   and `?probe=1` require the admin token. A session token is not enough:
+ *   anyone can open a session, so session-gating diagnostics was auth
+ *   theater that still fingerprinted the daemon for every visitor.
  * - The default (no-vault) snapshot is memoised server-side for 15s, so a
  *   burst of callers costs one upstream read instead of one per hit.
  *
@@ -60,17 +63,18 @@ export async function GET(request: Request) {
   if (limited) return limited;
 
   const params = new URL(request.url).searchParams;
-  const vault = params.get("vault") ?? undefined;
+  const vaultParam = params.get("vault") ?? undefined;
+  const vault = vaultParam ? canonicalVaultRef(vaultParam) : undefined;
   if (vault && !validVaultQuery(vault)) {
     return NextResponse.json({ error: "Invalid vault address" }, { status: 400 });
   }
   const probe = params.get("probe") === "1" || params.get("probe") === "true";
 
-  const authorized = resolveSession(request) !== null || hasAdminToken(request);
+  const authorized = hasAdminToken(request);
 
   if (probe) {
     if (!authorized) {
-      return unauthorized("A session token or admin token is required for a live readiness probe");
+      return unauthorized("An admin token is required for a live readiness probe");
     }
     try {
       const report = await probeReadiness({ vaultRef: vault ?? undefined });
@@ -88,7 +92,7 @@ export async function GET(request: Request) {
   }
 
   if (vault && !authorized) {
-    return unauthorized("A session token or admin token is required to inspect a vault");
+    return unauthorized("An admin token is required to inspect a vault");
   }
 
   try {

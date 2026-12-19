@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { resetStore } from "@/lib/store";
-import { clearSessions } from "@/lib/auth/sessions";
-import { guardRateLimit, requireAdmin } from "@/app/api/_lib/http";
+import { revokeAllSessions } from "@/lib/auth/sessions";
+import { guardRateLimit, requireAdmin, storageUnavailable } from "@/app/api/_lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,14 @@ export async function POST(request: Request) {
   const denied = requireAdmin(request);
   if (denied) return denied;
 
-  clearSessions();
-  const position = await resetStore();
-  return NextResponse.json({ position, receipts: [] });
+  try {
+    // Advance the session epoch first: every token minted before the reset,
+    // including stateless HMAC tokens, is revoked against the wiped store.
+    // If the epoch cannot be persisted, abort before wiping anything.
+    revokeAllSessions();
+    const position = await resetStore();
+    return NextResponse.json({ position, receipts: [] });
+  } catch (error) {
+    return storageUnavailable(error);
+  }
 }

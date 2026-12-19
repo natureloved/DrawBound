@@ -30,7 +30,7 @@ corepack pnpm smoke        # HTTP end-to-end run against SMOKE_BASE (default htt
 
 ## How a session works
 
-1. **Connect** — the browser generates an ephemeral Schnorr keypair (`@noble/curves`, BIP-340). The private key never leaves the device; the public key is registered with `POST /api/wallet/connect` together with the vault ref. The server reads the vault's real locked VTXOs from the Tachi signet daemon, creates (or **restores**, if previously connected) the position, and returns a session token.
+1. **Connect** — the browser generates an ephemeral Schnorr keypair (`@noble/curves`, BIP-340). The private key never leaves the device; the public key is registered with `POST /api/wallet/connect` together with the vault ref and a possession proof: a signature over the single-use challenge from `POST /api/wallet/challenge`, so a public key alone can never be registered by someone else. The server reads the vault's real locked VTXOs from the Tachi signet daemon, creates (or **restores**, if previously connected) the position, and returns a session token.
 2. **Act** — every draw/repay/unlock signs the canonical message
 
    ```
@@ -121,19 +121,19 @@ The draw gate (`evaluateDraw`) fails closed on: staleness, position/vault/networ
 
 ## API surface
 
-All state-changing routes are rate-limited per IP and require a session; reads are public.
+All state-changing routes are rate-limited per session and per client IP and require a session.
 
 | Route | Method | Auth | Purpose |
 |---|---|---|---|
-| `/api/wallet/challenge` | POST | — | issue a single-use BIP-322 ownership challenge |
-| `/api/wallet/connect` | POST | — | register session pubkey (+ optional ownership proof), create/restore position |
+| `/api/wallet/challenge` | POST | — | issue single-use BIP-322 ownership and session-key possession challenges |
+| `/api/wallet/connect` | POST | possession proof | register session pubkey (+ optional ownership proof), create/restore position |
 | `/api/wallet/disconnect` | POST | session | revoke session |
 | `/api/draw` · `/api/repay` · `/api/unlock` | POST | session + signature | covenant-gated transitions |
 | `/api/proofs` | POST | session | refresh the position's health attestation |
 | `/api/positions` | GET / POST | — / admin(live) | session-scoped position, public list; seed a fixture position |
 | `/api/receipts` | GET | — | decision audit trail (session-scoped by default) |
 | `/api/reset` | POST | admin | destructive demo reset |
-| `/api/tachi/diagnostics` | GET | — | read-only Tachi network inspection + live-readiness gates (`?probe=1` adds a daemon probe; rate-limited) |
+| `/api/tachi/diagnostics` | GET | admin (full) | redacted status publicly; full snapshot, `?vault=`, and `?probe=1` require `x-admin-token` |
 | `/api/health` | GET | — | liveness, mode, policy, counts, and the config-only live-gate summary |
 
 A LIVE denial may also carry `pendingTxHash` + `reconcile: true`: the daemon accepted the
@@ -145,10 +145,10 @@ journal instead of broadcasting twice — reconcile with `scripts/operator-live.
 
 Two interchangeable backends behind one `StorageBackend` interface, chosen with `DB_BACKEND`:
 
-- `json` (default) — atomic serialized JSON-file writes at `DATA_DIR/drawbound.json`; single instance.
-- `sqlite` — Node 24's built-in `node:sqlite` (zero dependencies), WAL journal, transactional, indexed receipts; auto-imports an existing JSON store on first open and archives it.
+- `json` — atomic serialized JSON-file writes at `DATA_DIR/drawbound.json` for local fixture rehearsal; single instance, fails closed on corruption or write errors, and live mode refuses it at boot.
+- `sqlite` (durable default: pinned in the Docker image and `fly.toml`, and selected automatically when `DATA_DIR` is declared in production or live mode is armed) — Node 24's built-in `node:sqlite` (zero dependencies), WAL journal, transactional, indexed receipts; auto-imports an existing JSON store on first open and archives it. A corrupt store fails closed on either backend and is never seeded over.
 
-All writes are awaited before a decision is returned. The public Vercel deployment is ephemeral — positions, receipts and sessions live in per-container memory and can reset or disagree between requests; run the Docker image or Fly with a volume (and `DB_BACKEND=sqlite`) for a durable demo. See [docs/deployment.md](docs/deployment.md) for Docker, CI, environment reference, and the production hardening checklist; [docs/credit-economics.md](docs/credit-economics.md) records the credit-model decisions (unit definition, lender stance, zero interest, freeze-only risk policy).
+All writes are awaited before a decision is returned, write errors surface as failures rather than successful decisions, and every live broadcast is preceded by a durable write-ahead journal entry plus an atomic seen-transaction claim: a crash between broadcast and local commit freezes the position for reconciliation on the next load instead of allowing a second broadcast. The public Vercel deployment is ephemeral — positions, receipts and sessions live in per-container memory and can reset or disagree between requests; run the Docker image or Fly with a volume (and `DB_BACKEND=sqlite`) for a durable demo. See [docs/deployment.md](docs/deployment.md) for Docker, CI, environment reference, and the production hardening checklist; [docs/credit-economics.md](docs/credit-economics.md) records the credit-model decisions (unit definition, lender stance, zero interest, freeze-only risk policy).
 
 ## Documentation
 

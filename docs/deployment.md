@@ -42,7 +42,7 @@ Every variable is validated at boot (`src/lib/config/env.ts`); a malformed value
 | `SESSION_TTL_MINUTES` | `720` | browser session lifetime |
 | `ADMIN_TOKEN` | — | required for `/api/reset`; generate with `openssl rand -hex 32` |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | `60` / `60000` | per-IP API budget |
-| `DB_BACKEND` | `json` | `json` (single file, single instance) or `sqlite` (node:sqlite, durable, transactional; auto-imports an existing JSON store on first open) |
+| `DB_BACKEND` | `sqlite` when durable | `sqlite` (node:sqlite, durable, transactional; auto-imports an existing JSON store on first open) or `json` (single file, local fixture rehearsal; live mode refuses it). Unset defaults to sqlite when `DATA_DIR` is declared in production or live mode is armed; the Docker image and fly.toml pin sqlite |
 | `DATA_DIR` | `.data` | store location (`drawbound.json` / `drawbound.db`); mount a volume |
 | `DEBUG_TACHI` | — | `true` logs redacted broadcast attempts |
 
@@ -67,10 +67,10 @@ The image uses the Next.js standalone output and runs as a non-root user. `DATA_
 
 Two backends behind one `StorageBackend` interface (`src/lib/db/storage.ts`, `src/lib/db/sqlite.ts`):
 
-- `DB_BACKEND=json` (default): atomic JSON-file writes, single file. **Single process only** — do not run multiple instances against the same `DATA_DIR`.
-- `DB_BACKEND=sqlite` (recommended for any persistent deployment): Node 24 built-in `node:sqlite` (zero dependencies), WAL journal, transactional writes, indexed receipts, and a one-time automatic import of an existing `drawbound.json` (archived as `.imported`). Still a local-file store: one process per `DATA_DIR`, no serverless.
+- `DB_BACKEND=json`: atomic JSON-file writes, single file, for local fixture rehearsal. Mutations are serialized with rollback on write error, the file is fsynced before rename, and a corrupt file fails closed untouched instead of being replaced with seed state. **Single process only** — do not run multiple instances against the same `DATA_DIR`.
+- `DB_BACKEND=sqlite` (the durable default; pinned in the Docker image and fly.toml, auto-selected when `DATA_DIR` is declared in production or live mode is armed, and required in live mode): Node 24 built-in `node:sqlite` (zero dependencies), WAL journal, transactional writes, indexed receipts, and a one-time automatic import of an existing `drawbound.json` (archived as `.imported`). Still a local-file store: one process per `DATA_DIR`, no serverless.
 
-Sessions and rate-limit buckets are in-memory; a restart invalidates sessions (browsers reconnect automatically) and resets limits. For multi-instance deployments, front the app with a shared limiter and move sessions to signed cookies or Redis — route code does not change.
+Rate-limit buckets are in-memory and keyed per session and per client IP (Fly-Client-IP on Fly, where fly.toml also pins `TRUSTED_PROXY_HOPS=1`). Session tokens are stateless HMAC tokens; reset advances a session epoch persisted as `session-epoch.json` in `DATA_DIR`, revoking every pre-reset token across restarts. Live broadcasts are preceded by a durable write-ahead journal entry and an atomic seen-transaction claim; on load, an unresolved journal freezes its position for operator reconciliation (visible as `counts.pendingJournals` on `/api/health`) instead of allowing a re-broadcast. Collections are capped (positions, per-visitor demo positions pruned oldest-first, processed draws, proof archive, seen transactions) and receipt/position lists paginate with `?limit=&offset=`. For multi-instance deployments, front the app with a shared limiter and move sessions to signed cookies or Redis — route code does not change.
 
 Serverless deployments remain unsupported (no durable local disk, ephemeral memory).
 
@@ -99,11 +99,11 @@ step beyond single-node file storage (reimplement `StorageBackend` once).
 Before exposing DrawBound publicly:
 
 0. **Session secret**: set a unique `SESSION_SECRET` (min 32 chars, `openssl rand -hex 32`) per deployment. Without it, production refuses every session operation (sign/verify throws) rather than signing tokens with a fallback constant — the site builds and serves public pages, but no vault can connect. Never derive it from `ADMIN_TOKEN`, and rotate it independently.
-1. **Storage**: switch to `DB_BACKEND=sqlite`; add backups for the store (receipts are the audit trail). Postgres is the next step beyond single-node file storage (reimplement `StorageBackend` once).
+1. **Storage**: keep `DB_BACKEND=sqlite` on a mounted volume (the Docker/Fly default); add backups for the store (receipts are the audit trail). A corrupt store fails closed and `/api/health` returns 503 until it is repaired or restored; never delete it to get a clean boot over real debt. Postgres is the next step beyond single-node file storage (reimplement `StorageBackend` once).
 2. **Ownership proofs**: enable `REQUIRE_OWNERSHIP_PROOF=true` so every connected P2TR vault comes with a BIP-322 proof of key control. For a fully trustless binding, derive the vault address and ownership address from the same key via `scripts/operator-live.mts derive`.
 3. **Strict proofs**: run the reference oracle (`ORACLE_PRIVATE_KEY=... pnpm oracle`), point `HAT_ORACLE_URL` at it, put its x-only key in `PROOF_RELAY_PUBLIC_KEYS`, and rotate that key on a schedule. Draws then verify signed attestations instead of trusting server self-computation.
 4. **CSP**: move from `'unsafe-inline'` scripts to nonce-based CSP via middleware; self-host fonts with `next/font` to drop the Google origins.
-5. **TLS/edge**: terminate TLS at a reverse proxy; HSTS is already sent. Put an edge rate limiter in front for multi-region traffic. If the proxy rewrites `X-Forwarded-For`, set `TRUSTED_PROXY_HOPS` to its hop count — otherwise the header is ignored and every client shares one bucket (safe, but coarse).
+5. **TLS/edge**: terminate TLS at a reverse proxy; HSTS is already sent. Put an edge rate limiter in front for multi-region traffic. If the proxy rewrites `X-Forwarded-For`, set `TRUSTED_PROXY_HOPS` to its hop count — otherwise the header is ignored and anonymous clients share one bucket (session holders still get per-session buckets).
 6. **Observability**: structured logging sink, error tracking, and uptime alerts on `/api/health`; alert on `killSwitch` state changes.
 7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight; the recording table has never been filled with an executed write and should stay that way until an operator does it deliberately.
 8. **Product economics**: the implemented model (BTC-denominated units via `CREDIT_UNIT_SATS`, single-operator treasury, zero interest, freeze-only risk policy) is recorded in [docs/credit-economics.md](credit-economics.md) together with the open decisions (price-oracle-denominated units, multi-lender pooling, proactive under-collateralization monitoring) that need sign-off before any real-value launch.

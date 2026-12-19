@@ -11,12 +11,11 @@ import {
 import { assertPositionInvariants } from "@/lib/domain/invariants";
 import { canTransition } from "@/lib/domain/state-machine";
 import { authenticateAction } from "@/lib/auth/action-auth";
-import { badRequest, guardRateLimit, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
-import { addReceipt, commitTransition, forgetProcessedDraw, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
-
+import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
+import { addReceipt, commitTransition, forgetProcessedDraw, deleteTransitionJournal, journalIdForFingerprint, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
@@ -61,6 +60,7 @@ export async function POST(request: Request) {
     }
     if (reconciliation.status === "failed") {
       await forgetProcessedDraw(fingerprint);
+        await deleteTransitionJournal(journalIdForFingerprint(fingerprint));
     } else {
       const next = { ...atJournal, state: "EXITED" as const, exitStatus: "EXITED" as const, nonce: atJournal.nonce + 1 };
       try {
@@ -88,7 +88,7 @@ export async function POST(request: Request) {
         transitionRef: `satvm:live:unlock:${reconciliation.txHash}`,
         createdAt: new Date().toISOString(),
       });
-      await commitTransition(next, receipt);
+      await commitTransition(next, receipt, journalIdForFingerprint(fingerprint));
       await rememberProcessedDraw(fingerprint, receipt);
       return NextResponse.json({ decision: "ALLOW", receipt, position: next, idempotent: true, reconciled: true });
     }
@@ -180,6 +180,8 @@ export async function POST(request: Request) {
     positionId: current.id,
     action: "UNLOCK",
     amount: 0,
+    nonce,
+    fingerprint,
     txHex,
     vaultRef: current.vaultRef,
     requireTxHexInLiveMode: true,
@@ -195,19 +197,16 @@ export async function POST(request: Request) {
       result: "DENY",
       reason,
       resultingState: current.state,
-      transitionRef: outcome.pending ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
+      transitionRef: outcome.pending || outcome.pendingTxHash || outcome.journaled ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
       createdAt: new Date().toISOString(),
     });
     await addReceipt(receipt);
-    // The exit is the one transition that must not be repeated: journal
-    // every ambiguous broadcast, hash or not, and reconcile on retry.
-    if (outcome.pending) await rememberProcessedDraw(fingerprint, receipt);
-    return NextResponse.json({
+    if (outcome.pending || outcome.pendingTxHash || outcome.journaled) await rememberProcessedDraw(fingerprint, receipt);    return NextResponse.json({
       decision: "DENY",
       reason,
       receipt,
       position: current,
-      ...(outcome.pending ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
+      ...(outcome.pending || outcome.journaled ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
     });
   }
   const transition = outcome.transition;
@@ -224,8 +223,10 @@ export async function POST(request: Request) {
     transitionRef: transition.transitionRef,
     createdAt: new Date().toISOString(),
   });
-  await commitTransition(next, receipt);
+  await commitTransition(next, receipt, outcome.journalId);
   await rememberProcessedDraw(fingerprint, receipt);
   return NextResponse.json({ decision: "ALLOW", receipt, position: next, ...(isLiveMode() ? { transition } : {}) });
   });
 }
+
+export const POST = withStorageErrorHandling(postHandler);

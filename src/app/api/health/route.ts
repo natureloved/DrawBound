@@ -2,14 +2,27 @@ import { NextResponse } from "next/server";
 import { isLiveMode } from "@/lib/tachi";
 import { configReadiness } from "@/lib/tachi/readiness";
 import { env } from "@/lib/config/env";
-import { listPositions } from "@/lib/store";
+import { countPositions, listTransitionJournals } from "@/lib/store";
 import { sessionCount } from "@/lib/auth/sessions";
 
 export const dynamic = "force-dynamic";
 
 /** Liveness/readiness probe for orchestrators and uptime checks. */
 export async function GET() {
-  const positions = await listPositions();
+  let positionCount: number;
+  let pendingJournals: number;
+  try {
+    positionCount = await countPositions();
+    pendingJournals = (await listTransitionJournals()).length;
+  } catch (error) {
+    // A corrupt or unwritable store is a failed readiness check, surfaced
+    // explicitly instead of a healthy-looking response over lost state.
+    console.error("[health] store unavailable:", error);
+    return NextResponse.json(
+      { status: "error", detail: error instanceof Error ? error.message : "store unavailable" },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
   return NextResponse.json(
     {
       status: "ok",
@@ -37,8 +50,9 @@ export async function GET() {
         };
       })(),
       counts: {
-        positions: positions.length,
+        positions: positionCount,
         sessions: sessionCount(),
+        pendingJournals,
       },
       // No uptimeSec: it was always 0 on serverless (each invocation is a
       // fresh process), and a permanently-zero health metric trains people to

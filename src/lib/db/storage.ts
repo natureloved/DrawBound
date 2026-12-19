@@ -1,34 +1,73 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { CreditPosition, DecisionReceipt, LoanHealthProof, SeenTxRecord } from "../domain/types";
+import type {
+  CreditPosition,
+  DecisionReceipt,
+  LoanHealthProof,
+  SeenTxRecord,
+  TransitionJournalEntry,
+} from "../domain/types";
 import { fixtureProof } from "../proofs/fixtures";
 import { env } from "../config/env";
+import { canonicalVaultRef } from "../wallet/address";
+import { isDemoVault } from "../demo";
 // Safe to import statically: sqlite.ts only loads node:sqlite lazily at first use,
 // so JSON-mode deployments never touch the sqlite module.
 import { SqliteStorageRepository } from "./sqlite";
 
 /**
  * Storage backend contract. Two implementations ship:
- * - `StorageRepository` (JSON file; default; single instance)
- * - `SqliteStorageRepository` (node:sqlite; DB_BACKEND=sqlite; durable, transactional)
+ * - `StorageRepository` (JSON file; single instance)
+ * - `SqliteStorageRepository` (node:sqlite; durable, transactional)
  * Both are awaited before decisions are returned; see docs/deployment.md.
+ *
+ * Durable default: sqlite whenever a deployment declares durable storage
+ * (DATA_DIR set in production, as the Docker image and fly.toml do) or live
+ * mode is armed. The JSON backend remains for local fixture rehearsal and
+ * ephemeral demos, where it now fails closed instead of wiping or acking
+ * writes it could not persist.
  */
+
+export interface PageOptions {
+  limit?: number;
+  offset?: number;
+}
+
+export const DEFAULT_PAGE_LIMIT = 100;
+export const MAX_PAGE_LIMIT = 500;
+/** Hard caps so no collection can grow without bound. */
+export const MAX_POSITIONS = 10_000;
+export const MAX_DEMO_POSITIONS = 1_000;
+export const MAX_PROCESSED_DRAWS = 10_000;
+export const MAX_PROOFS = 1_000;
+export const MAX_SEEN_TXS = 10_000;
+
+export function normalizePage(page?: PageOptions): { limit: number; offset: number } {
+  const limit = Number.isInteger(page?.limit) ? Math.min(Math.max(page!.limit!, 1), MAX_PAGE_LIMIT) : DEFAULT_PAGE_LIMIT;
+  const offset = Number.isInteger(page?.offset) ? Math.max(page!.offset!, 0) : 0;
+  return { limit, offset };
+}
+
 export interface StorageBackend {
   getPosition(positionId: string): Promise<CreditPosition | null>;
   getPositionByVault(vaultRef: string): Promise<CreditPosition | null>;
-  listPositions(): Promise<CreditPosition[]>;
+  listPositions(page?: PageOptions): Promise<CreditPosition[]>;
+  countPositions(): Promise<number>;
   savePosition(position: CreditPosition): Promise<CreditPosition>;
-  getReceipts(positionId?: string): Promise<DecisionReceipt[]>;
+  /** Delete a position and every record scoped to it (demo pruning, quarantine). */
+  deletePositionCascade(positionId: string): Promise<void>;
+  /** Re-key a position and every record scoped to it, atomically. */
+  renamePosition(oldId: string, position: CreditPosition): Promise<void>;
+  getReceipts(positionId?: string, page?: PageOptions): Promise<DecisionReceipt[]>;
+  countReceipts(positionId?: string): Promise<number>;
   addReceipt(receipt: DecisionReceipt): Promise<void>;
   /**
-   * Persist a position update and its receipt as one atomic step.
-   *
-   * Required, not optional: `savePosition` then `addReceipt` are two separate
-   * awaits, so a crash (or a rejection between them) can leave the state and the
-   * audit trail disagreeing — a receipt claiming a decision the position never
-   * recorded, or a position that advanced with no receipt explaining it.
+   * Persist a position update and its receipt as one atomic step, optionally
+   * clearing the write-ahead journal entry for the same transition in the
+   * same step, so a crash can never leave a committed transition looking
+   * uncommitted to recovery.
    */
-  commitTransition(position: CreditPosition, receipt: DecisionReceipt): Promise<void>;
+  commitTransition(position: CreditPosition, receipt: DecisionReceipt, journalId?: string): Promise<void>;
   getProcessedDraw(fingerprint: string): Promise<DecisionReceipt | undefined>;
   getAllProcessedDraws(): Promise<Record<string, DecisionReceipt>>;
   rememberProcessedDraw(fingerprint: string, receipt: DecisionReceipt): Promise<void>;
@@ -41,24 +80,28 @@ export interface StorageBackend {
   saveProof(proof: LoanHealthProof): Promise<void>;
   getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined>;
   rememberSeenTx(record: SeenTxRecord): Promise<void>;
+  /**
+   * Atomically claim a txHex fingerprint before broadcast. Returns null when
+   * the claim was taken, or the existing record when another transition
+   * already claimed these bytes. Check-and-set is one storage step, so two
+   * concurrent transitions on different positions cannot both pass.
+   */
+  claimSeenTx(record: SeenTxRecord): Promise<SeenTxRecord | null>;
+  /**
+   * Atomically persist a write-ahead journal entry before broadcast.
+   * Returns null when the entry was written, or the existing entry for the
+   * same idempotency fingerprint.
+   */
+  prepareJournal(entry: TransitionJournalEntry): Promise<TransitionJournalEntry | null>;
+  updateJournal(entry: TransitionJournalEntry): Promise<void>;
+  deleteJournal(id: string): Promise<void>;
+  listJournals(): Promise<TransitionJournalEntry[]>;
+  /** Prune demo positions beyond the cap; returns the deleted position ids. */
+  pruneDemoPositions(keep?: number): Promise<string[]>;
   reset(): Promise<void>;
   flush(): Promise<void>;
   writeError(): unknown;
 }
-
-/**
- * JSON-file persistence for the single-instance deployment.
- *
- * Guarantees:
- * - Atomic writes (tmp file + rename).
- * - No lost writes: a dirty flag re-pumps the writer after every mutation, so a
- *   change that lands while a save is in flight is always persisted afterwards.
- * - Full state reload on first access (positions, receipts, processed draws).
- *
- * Production swap path: this class is the only place that touches storage; a
- * SQLite/Postgres implementation of the same method surface can replace it
- * without any route or domain changes (see docs/deployment.md).
- */
 
 export interface DatabaseState {
   positions: Record<string, CreditPosition>;
@@ -66,6 +109,7 @@ export interface DatabaseState {
   processedDraws: Record<string, DecisionReceipt>;
   proofs: Record<string, LoanHealthProof>;
   seenTxs?: Record<string, SeenTxRecord>;
+  journal?: Record<string, TransitionJournalEntry>;
 }
 
 function dataDir(): string {
@@ -79,7 +123,7 @@ function dbFile(): string {
 export function seedDemoPosition(): CreditPosition {
   return {
     id: "pos_demo_01",
-    vaultRef: process.env.TACHI_VAULT_REF?.trim() || "vault:taurus:signet:drawbound-demo",
+    vaultRef: canonicalVaultRef(process.env.TACHI_VAULT_REF?.trim() || "vault:taurus:signet:drawbound-demo"),
     collateralSats: 5000,
     debtUnits: 0,
     creditLimitUnits: 500,
@@ -89,15 +133,72 @@ export function seedDemoPosition(): CreditPosition {
     exitStatus: "LOCKED",
     drawCount: 0,
     nonce: 0,
+    demo: true,
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validate a parsed store before trusting it. Anything unexpected is
+ * corruption, and corruption fails closed: the file is left exactly as found
+ * for operator recovery instead of being silently replaced with seed state
+ * (which used to erase every position, debt, and receipt without a trace).
+ */
+export function validateDatabaseState(parsed: unknown, source: string): DatabaseState {
+  const corrupt = (detail: string): never => {
+    throw new Error(`Corrupt DrawBound store at ${source}: ${detail}. Refusing to start from seed state; restore or repair the file.`);
+  };
+  if (!isRecord(parsed)) corrupt("top level is not an object");
+  const state = parsed as Partial<DatabaseState>;
+  if (state.positions !== undefined && !isRecord(state.positions)) corrupt("positions is not an object");
+  for (const [id, position] of Object.entries(state.positions ?? {})) {
+    if (!isRecord(position) || typeof position.id !== "string" || typeof position.vaultRef !== "string") {
+      corrupt(`position ${id} is malformed`);
+    }
+  }
+  if (state.receipts !== undefined && !Array.isArray(state.receipts)) corrupt("receipts is not an array");
+  for (const receipt of state.receipts ?? []) {
+    if (!isRecord(receipt) || typeof receipt.id !== "string" || typeof receipt.positionId !== "string") {
+      corrupt("a receipt is malformed");
+    }
+  }
+  for (const key of ["processedDraws", "proofs", "seenTxs", "journal"] as const) {
+    if (state[key] !== undefined && !isRecord(state[key])) corrupt(`${key} is not an object`);
+  }
+  return {
+    positions: state.positions ?? {},
+    receipts: state.receipts ?? [],
+    processedDraws: state.processedDraws ?? {},
+    proofs: state.proofs ?? {},
+    seenTxs: state.seenTxs ?? {},
+    journal: state.journal ?? {},
+  };
+}
+
+/** Drop the oldest entries of a record beyond `cap`, by an ISO timestamp field. */
+function pruneRecord<T>(
+  record: Record<string, T>,
+  cap: number,
+  timestampOf: (value: T) => string,
+  protectKey?: string,
+): void {
+  const keys = Object.keys(record);
+  if (keys.length <= cap) return;
+  const ordered = keys
+    .filter((key) => key !== protectKey)
+    .sort((a, b) => timestampOf(record[a]).localeCompare(timestampOf(record[b])));
+  for (const key of ordered.slice(0, keys.length - cap)) delete record[key];
 }
 
 export class StorageRepository implements StorageBackend {
   private memoryState: DatabaseState;
   private loadPromise: Promise<void> | null = null;
-  private writeChain: Promise<void> = Promise.resolve();
-  private dirty = false;
+  private mutationQueue: Promise<unknown> = Promise.resolve();
   private lastWriteError: unknown = null;
+  private writeCounter = 0;
 
   constructor() {
     this.memoryState = {
@@ -106,63 +207,112 @@ export class StorageRepository implements StorageBackend {
       processedDraws: {},
       proofs: {},
       seenTxs: {},
+      journal: {},
     };
   }
 
   private ensureLoaded(): Promise<void> {
     if (!this.loadPromise) {
       this.loadPromise = (async () => {
+        let data: string;
         try {
-          await fs.mkdir(dataDir(), { recursive: true });
-          const data = await fs.readFile(dbFile(), "utf-8");
-          const parsed = JSON.parse(data) as Partial<DatabaseState>;
-          if (parsed.positions && Object.keys(parsed.positions).length > 0) this.memoryState.positions = parsed.positions;
-          if (parsed.receipts) this.memoryState.receipts = parsed.receipts;
-          if (parsed.processedDraws) this.memoryState.processedDraws = parsed.processedDraws;
-          if (parsed.proofs) this.memoryState.proofs = parsed.proofs;
-          if (parsed.seenTxs) this.memoryState.seenTxs = parsed.seenTxs;
-        } catch {
-          // No file yet (or unreadable): persist the seeded defaults.
-          await this.save();
+          data = await fs.readFile(dbFile(), "utf-8");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            // First boot: persist the seeded defaults. A write failure here
+            // is surfaced, not acked as success.
+            await this.save();
+            return;
+          }
+          throw error;
         }
-      })();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(data);
+        } catch (error) {
+          throw new Error(
+            `Corrupt DrawBound store at ${dbFile()}: invalid JSON (${error instanceof Error ? error.message : "parse error"}). ` +
+              "Refusing to start from seed state; restore or repair the file.",
+          );
+        }
+        const validated = validateDatabaseState(parsed, dbFile());
+        // An existing file with no positions is a real (emptied) store, not a
+        // reason to resurrect the seed over it.
+        this.memoryState = validated;
+        if (Object.keys(this.memoryState.positions).length === 0) {
+          this.memoryState.positions = { pos_demo_01: seedDemoPosition() };
+        }
+      })().catch((error) => {
+        // Fail closed, but let a later request retry once an operator has
+        // repaired the file; the corrupt bytes are never overwritten.
+        this.loadPromise = null;
+        throw error;
+      });
     }
     return this.loadPromise;
   }
 
+  /** Write the whole state atomically and durably; errors throw to the caller. */
   private async save(): Promise<void> {
     try {
       await fs.mkdir(dataDir(), { recursive: true });
-      const tempPath = `${dbFile()}.tmp`;
-      await fs.writeFile(tempPath, JSON.stringify(this.memoryState, null, 2), "utf-8");
+      this.writeCounter += 1;
+      const tempPath = `${dbFile()}.tmp-${process.pid}-${this.writeCounter}`;
+      const handle = await fs.open(tempPath, "w");
+      try {
+        await handle.writeFile(JSON.stringify(this.memoryState), "utf-8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       await fs.rename(tempPath, dbFile());
+      // Fsync the directory so the rename itself survives a power loss.
+      try {
+        const dir = await fs.open(dataDir(), "r");
+        try {
+          await dir.sync();
+        } finally {
+          await dir.close();
+        }
+      } catch {
+        // Directory fsync is unsupported on some filesystems; the file fsync
+        // and atomic rename above are the load-bearing parts.
+      }
       this.lastWriteError = null;
-    } catch (err) {
-      this.lastWriteError = err;
-      console.error("[storage] Failed to persist database state:", err);
+    } catch (error) {
+      this.lastWriteError = error;
+      console.error("[storage] Failed to persist database state:", error);
+      throw error;
     }
   }
 
   /**
-   * Serialize every write through a single promise chain. Concurrent mutations
-   * coalesce (the dirty flag), in-flight writes never overlap on the tmp file,
-   * and awaiting the result means the HTTP response is only sent after the
-   * decision is durably on disk.
+   * Serialize every mutation through one queue: apply, persist, and only then
+   * ack. A failed write rolls the in-memory state back to the pre-mutation
+   * snapshot and the error reaches the caller, so memory, disk, and the HTTP
+   * response can never disagree about whether a decision landed.
    */
-  private persist(): Promise<void> {
-    this.dirty = true;
-    this.writeChain = this.writeChain.then(async () => {
-      if (!this.dirty) return;
-      this.dirty = false;
-      await this.save();
+  private mutate<T>(fn: (state: DatabaseState) => { value: T; changed: boolean }): Promise<T> {
+    const run = this.mutationQueue.then(async () => {
+      await this.ensureLoaded();
+      const snapshot = structuredClone(this.memoryState);
+      const { value, changed } = fn(this.memoryState);
+      if (!changed) return value;
+      try {
+        await this.save();
+      } catch (error) {
+        this.memoryState = snapshot;
+        throw error;
+      }
+      return value;
     });
-    return this.writeChain;
+    // One failed mutation must not poison the queue for every later one.
+    this.mutationQueue = run.catch(() => undefined);
+    return run;
   }
 
-  /** Await all pending writes (used before process exit or in tests). */
   async flush(): Promise<void> {
-    await this.writeChain;
-    if (this.dirty) await this.flush();
+    await this.mutationQueue;
   }
 
   writeError(): unknown {
@@ -179,50 +329,108 @@ export class StorageRepository implements StorageBackend {
 
   async getPositionByVault(vaultRef: string): Promise<CreditPosition | null> {
     await this.ensureLoaded();
-    const pos = Object.values(this.memoryState.positions).find((p) => p.vaultRef === vaultRef);
+    const canonical = canonicalVaultRef(vaultRef);
+    const pos = Object.values(this.memoryState.positions).find((p) => canonicalVaultRef(p.vaultRef) === canonical);
     return pos ? structuredClone(pos) : null;
   }
 
-  async listPositions(): Promise<CreditPosition[]> {
+  async listPositions(page?: PageOptions): Promise<CreditPosition[]> {
     await this.ensureLoaded();
-    return structuredClone(Object.values(this.memoryState.positions));
+    const all = Object.values(this.memoryState.positions);
+    if (!page) return structuredClone(all);
+    const { limit, offset } = normalizePage(page);
+    return structuredClone(all.slice(offset, offset + limit));
+  }
+
+  async countPositions(): Promise<number> {
+    await this.ensureLoaded();
+    return Object.keys(this.memoryState.positions).length;
   }
 
   async savePosition(position: CreditPosition): Promise<CreditPosition> {
-    await this.ensureLoaded();
-    this.memoryState.positions[position.id] = structuredClone(position);
-    await this.persist();
-    return structuredClone(position);
+    const canonical = { ...position, vaultRef: canonicalVaultRef(position.vaultRef) };
+    return this.mutate((state) => {
+      state.positions[canonical.id] = structuredClone(canonical);
+      return { value: structuredClone(canonical), changed: true };
+    });
+  }
+
+  async deletePositionCascade(positionId: string): Promise<void> {
+    await this.mutate((state) => {
+      delete state.positions[positionId];
+      state.receipts = state.receipts.filter((r) => r.positionId !== positionId);
+      for (const key of Object.keys(state.processedDraws)) {
+        if (key.startsWith(`${positionId}:`)) delete state.processedDraws[key];
+      }
+      for (const [key, record] of Object.entries(state.seenTxs ?? {})) {
+        if (record.positionId === positionId) delete state.seenTxs![key];
+      }
+      for (const [key, entry] of Object.entries(state.journal ?? {})) {
+        if (entry.positionId === positionId) delete state.journal![key];
+      }
+      return { value: undefined, changed: true };
+    });
+  }
+
+  async renamePosition(oldId: string, position: CreditPosition): Promise<void> {
+    await this.mutate((state) => {
+      delete state.positions[oldId];
+      state.positions[position.id] = structuredClone(position);
+      for (const receipt of state.receipts) {
+        if (receipt.positionId === oldId) receipt.positionId = position.id;
+      }
+      for (const key of Object.keys(state.processedDraws)) {
+        if (key.startsWith(`${oldId}:`)) {
+          const receipt = state.processedDraws[key];
+          receipt.positionId = position.id;
+          state.processedDraws[`${position.id}:${key.slice(oldId.length + 1)}`] = receipt;
+          delete state.processedDraws[key];
+        }
+      }
+      for (const record of Object.values(state.seenTxs ?? {})) {
+        if (record.positionId === oldId) record.positionId = position.id;
+      }
+      for (const entry of Object.values(state.journal ?? {})) {
+        if (entry.positionId === oldId) entry.positionId = position.id;
+      }
+      return { value: undefined, changed: true };
+    });
   }
 
   // --- Receipts ---
 
-  async getReceipts(positionId?: string): Promise<DecisionReceipt[]> {
+  async getReceipts(positionId?: string, page?: PageOptions): Promise<DecisionReceipt[]> {
     await this.ensureLoaded();
     const list = positionId
       ? this.memoryState.receipts.filter((r) => r.positionId === positionId)
       : this.memoryState.receipts;
-    return structuredClone(list).reverse();
+    const newestFirst = structuredClone(list).reverse();
+    if (!page) return newestFirst;
+    const { limit, offset } = normalizePage(page);
+    return newestFirst.slice(offset, offset + limit);
+  }
+
+  async countReceipts(positionId?: string): Promise<number> {
+    await this.ensureLoaded();
+    return positionId
+      ? this.memoryState.receipts.filter((r) => r.positionId === positionId).length
+      : this.memoryState.receipts.length;
   }
 
   async addReceipt(receipt: DecisionReceipt): Promise<void> {
-    await this.ensureLoaded();
-    this.memoryState.receipts.push(structuredClone(receipt));
-    await this.persist();
+    await this.mutate((state) => {
+      state.receipts.push(structuredClone(receipt));
+      return { value: undefined, changed: true };
+    });
   }
 
-  /**
-   * Position + receipt in one persisted step.
-   *
-   * Both mutations are applied to the in-memory state BEFORE the single atomic
-   * file write, so the file never shows one without the other. A crash lands on
-   * the previous consistent file (tmp + rename never tears).
-   */
-  async commitTransition(position: CreditPosition, receipt: DecisionReceipt): Promise<void> {
-    await this.ensureLoaded();
-    this.memoryState.positions[position.id] = structuredClone(position);
-    this.memoryState.receipts.push(structuredClone(receipt));
-    await this.persist();
+  async commitTransition(position: CreditPosition, receipt: DecisionReceipt, journalId?: string): Promise<void> {
+    await this.mutate((state) => {
+      state.positions[position.id] = structuredClone(position);
+      state.receipts.push(structuredClone(receipt));
+      if (journalId) delete state.journal![journalId];
+      return { value: undefined, changed: true };
+    });
   }
 
   // --- Idempotency / Processed Draws ---
@@ -239,9 +447,14 @@ export class StorageRepository implements StorageBackend {
   }
 
   async rememberProcessedDraw(fingerprint: string, receipt: DecisionReceipt): Promise<void> {
-    await this.ensureLoaded();
-    this.memoryState.processedDraws[fingerprint] = structuredClone(receipt);
-    await this.persist();
+    await this.mutate((state) => {
+      state.processedDraws[fingerprint] = structuredClone(receipt);
+      // Idempotency records are pruned oldest-first beyond the cap. A pruned
+      // replay still fails closed on the nonce check, because the position
+      // nonce has long since advanced past the pruned request.
+      pruneRecord(state.processedDraws, MAX_PROCESSED_DRAWS, (r) => r.createdAt, fingerprint);
+      return { value: undefined, changed: true };
+    });
   }
 
   async forgetProcessedDraw(fingerprint: string): Promise<void> {
@@ -253,10 +466,14 @@ export class StorageRepository implements StorageBackend {
   // --- Proofs ---
 
   async saveProof(proof: LoanHealthProof): Promise<void> {
-    await this.ensureLoaded();
-    this.memoryState.proofs[proof.digest] = structuredClone(proof);
-    await this.persist();
+    await this.mutate((state) => {
+      state.proofs[proof.digest] = structuredClone(proof);
+      pruneRecord(state.proofs, MAX_PROOFS, (p) => p.observedAt, proof.digest);
+      return { value: undefined, changed: true };
+    });
   }
+
+  // --- Seen transactions and write-ahead journal ---
 
   async getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined> {
     await this.ensureLoaded();
@@ -265,22 +482,87 @@ export class StorageRepository implements StorageBackend {
   }
 
   async rememberSeenTx(record: SeenTxRecord): Promise<void> {
+    await this.mutate((state) => {
+      state.seenTxs = state.seenTxs ?? {};
+      state.seenTxs[record.fingerprint] = structuredClone(record);
+      pruneRecord(state.seenTxs, MAX_SEEN_TXS, (r) => r.createdAt, record.fingerprint);
+      return { value: undefined, changed: true };
+    });
+  }
+
+  async claimSeenTx(record: SeenTxRecord): Promise<SeenTxRecord | null> {
+    return this.mutate((state) => {
+      state.seenTxs = state.seenTxs ?? {};
+      const existing = state.seenTxs[record.fingerprint];
+      if (existing) return { value: structuredClone(existing), changed: false };
+      state.seenTxs[record.fingerprint] = structuredClone(record);
+      pruneRecord(state.seenTxs, MAX_SEEN_TXS, (r) => r.createdAt, record.fingerprint);
+      return { value: null, changed: true };
+    });
+  }
+
+  async prepareJournal(entry: TransitionJournalEntry): Promise<TransitionJournalEntry | null> {
+    return this.mutate((state) => {
+      state.journal = state.journal ?? {};
+      const existing = state.journal[entry.id];
+      if (existing) return { value: structuredClone(existing), changed: false };
+      state.journal[entry.id] = structuredClone(entry);
+      return { value: null, changed: true };
+    });
+  }
+
+  async updateJournal(entry: TransitionJournalEntry): Promise<void> {
+    await this.mutate((state) => {
+      state.journal = state.journal ?? {};
+      state.journal[entry.id] = structuredClone(entry);
+      return { value: undefined, changed: true };
+    });
+  }
+
+  async deleteJournal(id: string): Promise<void> {
+    await this.mutate((state) => {
+      if (!state.journal?.[id]) return { value: undefined, changed: false };
+      delete state.journal[id];
+      return { value: undefined, changed: true };
+    });
+  }
+
+  async listJournals(): Promise<TransitionJournalEntry[]> {
     await this.ensureLoaded();
-    this.memoryState.seenTxs = this.memoryState.seenTxs ?? {};
-    this.memoryState.seenTxs[record.fingerprint] = structuredClone(record);
-    await this.persist();
+    return structuredClone(Object.values(this.memoryState.journal ?? {}));
+  }
+
+  async pruneDemoPositions(keep = MAX_DEMO_POSITIONS): Promise<string[]> {
+    return this.mutate((state) => {
+      const demoIds = Object.values(state.positions)
+        .filter((p) => (p.demo || isDemoVault(p.vaultRef)) && p.id !== "pos_demo_01")
+        .map((p) => p.id);
+      if (demoIds.length <= keep) return { value: [] as string[], changed: false };
+      // Oldest by insertion order first; demo state is rehearsal data.
+      const doomed = demoIds.slice(0, demoIds.length - keep);
+      for (const id of doomed) {
+        delete state.positions[id];
+        state.receipts = state.receipts.filter((r) => r.positionId !== id);
+        for (const key of Object.keys(state.processedDraws)) {
+          if (key.startsWith(`${id}:`)) delete state.processedDraws[key];
+        }
+      }
+      return { value: doomed, changed: true };
+    });
   }
 
   // --- State Reset (admin/demo only; route is token-gated) ---
 
   async reset(): Promise<void> {
-    await this.ensureLoaded();
-    this.memoryState.positions = { pos_demo_01: seedDemoPosition() };
-    this.memoryState.receipts = [];
-    this.memoryState.processedDraws = {};
-    this.memoryState.proofs = {};
-    this.memoryState.seenTxs = {};
-    await this.persist();
+    await this.mutate((state) => {
+      state.positions = { pos_demo_01: seedDemoPosition() };
+      state.receipts = [];
+      state.processedDraws = {};
+      state.proofs = {};
+      state.seenTxs = {};
+      state.journal = {};
+      return { value: undefined, changed: true };
+    });
   }
 }
 

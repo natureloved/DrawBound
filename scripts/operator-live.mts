@@ -270,6 +270,8 @@ async function signOwnership(vaultRef: string): Promise<void> {
     connectBody: {
       vaultRef,
       sessionPublicKey: "<64-hex x-only session key from your browser session>",
+      possessionNonce: "<nonce from POST /api/wallet/challenge with sessionPublicKey>",
+      possessionSignature: "<session-key signature over the possession challenge>",
       ownershipNonce: challenge.nonce,
       ownershipAddress,
       ownershipSignature: signature,

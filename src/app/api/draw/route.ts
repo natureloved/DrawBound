@@ -9,20 +9,21 @@ import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { env } from "@/lib/config/env";
 import { authenticateAction } from "@/lib/auth/action-auth";
-import { badRequest, guardRateLimit, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
+import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
 import {
   isPendingReceipt,
   pendingTransitionRef,
   pendingTxHashFromReceipt,
   reconcilePendingReceipt,
   submitLiveTransition,
-} from "@/app/api/_lib/transition";
-import type { CreditPosition, LoanHealthProof } from "@/lib/domain/types";
+} from "@/app/api/_lib/transition";import type { CreditPosition, LoanHealthProof } from "@/lib/domain/types";
 import {
   addReceipt,
   archiveProof,
   commitTransition,
   forgetProcessedDraw,
+  deleteTransitionJournal,
+  journalIdForFingerprint,
   getPosition,
   getProcessedDraw,
   rememberProcessedDraw,
@@ -34,7 +35,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
@@ -86,6 +87,7 @@ export async function POST(request: Request) {
       }
       if (reconciliation.status === "failed") {
         await forgetProcessedDraw(fingerprint);
+        await deleteTransitionJournal(journalIdForFingerprint(fingerprint));
         // The pending denial froze the position; the broadcast never
         // landed, so restore the pre-draw state before the fresh attempt.
         if (atJournal.state === "FROZEN" && previousReceipt.previousState !== "FROZEN") {
@@ -127,7 +129,7 @@ export async function POST(request: Request) {
           transitionRef: `satvm:live:draw:${reconciliation.txHash}`,
           createdAt: new Date().toISOString(),
         });
-        await commitTransition(next, receipt);
+        await commitTransition(next, receipt, journalIdForFingerprint(fingerprint));
         await rememberProcessedDraw(fingerprint, receipt);
         return NextResponse.json({ decision: "ALLOW", receipt, position: next, idempotent: true, reconciled: true });
       }
@@ -251,6 +253,8 @@ export async function POST(request: Request) {
       positionId: current.id,
       action: "DRAW",
       amount,
+      nonce,
+      fingerprint,
       proofDigest: freshProof.digest,
       txHex,
       vaultRef: current.vaultRef,
@@ -270,24 +274,20 @@ export async function POST(request: Request) {
         resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const),
         // The daemon hash, when one exists, is what makes the ambiguous case
         // auditable: it is the transaction to reconcile.
-        transitionRef: outcome.pending ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
+        transitionRef: outcome.pending || outcome.pendingTxHash || outcome.journaled ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
         createdAt: new Date().toISOString(),
       });
       const frozen: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
       await savePosition(frozen);
       await addReceipt(receipt);
-      if (outcome.pending) {
-        // Journal every ambiguous broadcast, hash or not: a retry of this
-        // signed request must reconcile this receipt instead of
-        // broadcasting the same transition a second time.
-        await rememberProcessedDraw(fingerprint, receipt);
+      if (outcome.pending || outcome.pendingTxHash || outcome.journaled) {        await rememberProcessedDraw(fingerprint, receipt);
       }
       return NextResponse.json({
         decision: "DENY",
         reason: outcome.reason,
         receipt,
         position: frozen,
-        ...(outcome.pending ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
+        ...(outcome.pending || outcome.journaled ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
       });
     }
 
@@ -314,7 +314,7 @@ export async function POST(request: Request) {
     });
     // Position + receipt commit atomically: the debt that was actually drawn and
     // the receipt documenting it can never disagree.
-    await commitTransition(next, receipt);
+    await commitTransition(next, receipt, outcome.journalId);
     await rememberProcessedDraw(fingerprint, receipt);
     return NextResponse.json({
       decision: "ALLOW",
@@ -326,3 +326,5 @@ export async function POST(request: Request) {
     });
   });
 }
+
+export const POST = withStorageErrorHandling(postHandler);

@@ -38,11 +38,26 @@ export function rateLimit(
 
   const filtered = (buckets.get(key) ?? []).filter((t) => t > windowStart);
 
-  if (buckets.size > MAX_TRACKED_KEYS) sweepExpired(windowStart);
+  if (!buckets.has(key) && buckets.size >= MAX_TRACKED_KEYS) {
+    sweepExpired(windowStart);
+    if (buckets.size >= MAX_TRACKED_KEYS) {
+      // Hard cap: evict the bucket whose latest hit is oldest. Memory stays
+      // bounded under a distinct-identity flood; an evicted identity simply
+      // starts a fresh window, which rotating identities already could.
+      let oldestKey: string | undefined;
+      let oldestHit = Number.POSITIVE_INFINITY;
+      for (const [candidate, hits] of buckets) {
+        const latest = hits[hits.length - 1] ?? 0;
+        if (latest < oldestHit) {
+          oldestHit = latest;
+          oldestKey = candidate;
+        }
+      }
+      if (oldestKey) buckets.delete(oldestKey);
+    }
+  }
 
   if (filtered.length >= max) {
-    // Bucket map must never grow without bound under hostile traffic either.
-    if (buckets.size > MAX_TRACKED_KEYS) sweepExpired(windowStart);
     const oldest = filtered[0] ?? now;
     return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)) };
   }
@@ -63,6 +78,13 @@ export function rateLimit(
  * pick their own bucket key has no rate limit at all.
  */
 export function clientIp(request: Request): string {
+  // Fly edge sets Fly-Client-IP and strips any client-supplied copy; the
+  // FLY_APP_NAME env Fly injects is the signal that header can be trusted.
+  // fly.toml also pins TRUSTED_PROXY_HOPS=1 for the X-Forwarded-For path.
+  if (process.env.FLY_APP_NAME) {
+    const flyIp = request.headers.get("fly-client-ip")?.trim();
+    if (flyIp) return flyIp.slice(0, 64);
+  }
   const hops = env.trustedProxyHops();
   if (hops <= 0) return "client";
 
@@ -72,9 +94,9 @@ export function clientIp(request: Request): string {
     // The left-most untrusted entry is the client; the trusted proxy depth
     // strips the hops appended by infrastructure we control.
     const index = Math.max(0, chain.length - hops);
-    return chain[index]!;
+    return chain[index]!.slice(0, 64);
   }
-  return request.headers.get("x-real-ip") ?? "client";
+  return (request.headers.get("x-real-ip") ?? "client").slice(0, 64);
 }
 
 /** Test helper. */

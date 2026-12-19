@@ -14,6 +14,7 @@ import { tachiBaseUrl } from "./http-client";
 import { createTachiSdkClient } from "./sdk-client";
 import { chainIdMatches, expectedChainId, summarizeLockedVtxos } from "./signet";
 import { env } from "../config/env";
+import { canonicalVaultRef } from "../wallet/address";
 
 /**
  * Which chain a read is for. `mainnet` is included because silently re-labelling a
@@ -127,6 +128,7 @@ export async function readTachiSnapshot(options: {
   timeoutMs?: number;
 } = {}): Promise<TachiReadOnlySnapshot> {
   const network = options.network ?? configuredNetwork();
+  const vaultAddress = options.vaultAddress ? canonicalVaultRef(options.vaultAddress) : undefined;
   const baseUrl = (options.baseUrl ?? tachiBaseUrl(network)).replace(/\/$/, "");
   // Bound the whole snapshot. `fetchConsensusQuorum` takes a timeout of its own,
   // but the SDK client's 15s is per-request, so a daemon that accepts the
@@ -153,8 +155,8 @@ export async function readTachiSnapshot(options: {
       // daemon advertising "tachi-signet-1" for TACHI_NETWORK=signet passes and a
       // regtest daemon answering the same query does not.
       quorumReader({ baseUrl, expectedChainId: expected ?? network }),
-      options.vaultAddress
-        ? (client.getLockedVtxos(options.vaultAddress) as Promise<LockedVTXOsResponse>)
+      vaultAddress
+        ? (client.getLockedVtxos(vaultAddress) as Promise<LockedVTXOsResponse>)
         : Promise.resolve(undefined),
     ]),
     deadline,
@@ -201,8 +203,8 @@ export async function readTachiSnapshot(options: {
             : `daemon chain id "${advertised || "(none)"}" is not "${expected}"`,
       };
     })(),
-    ...(locked && options.vaultAddress
-      ? { vault: lockedSummary(options.vaultAddress, locked) }
+    ...(locked && vaultAddress
+      ? { vault: lockedSummary(vaultAddress, locked) }
       : {}),
     policy: {
       // Read through the validated env module so these flags always agree with

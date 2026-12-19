@@ -75,17 +75,38 @@ describe("diagnostics redaction", () => {
     expect((await GET(req("https://drawbound.test/api/tachi/diagnostics?vault=tb1ptest"))).status).toBe(401);
   });
 
-  it("serves the full snapshot to an authenticated session", async () => {
+  it("does not serve the full snapshot to a mere session", async () => {
     clearSessions();
     const session = createSession({
       vaultRef: "tb1pdiagnostics",
       positionId: "pos_diagnostics",
       publicKey: "aa".repeat(32),
     });
+    // Anyone can open a session, so session-gating diagnostics was auth
+    // theater: a session gets the redacted subset, and probe/vault refuse.
     const res = await GET(req("https://drawbound.test/api/tachi/diagnostics", session.token));
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
-    expect(body.node).toBeDefined();
-    expect(body.quorum).toBeDefined();
+    expect(body.node).toBeUndefined();
+    expect(body.quorum).toBeUndefined();
+    expect((await GET(req("https://drawbound.test/api/tachi/diagnostics?probe=1", session.token))).status).toBe(401);
+    expect((await GET(req("https://drawbound.test/api/tachi/diagnostics?vault=tb1ptest", session.token))).status).toBe(401);
+  });
+
+  it("serves the full snapshot to an admin token", async () => {
+    process.env.ADMIN_TOKEN = "diagnostics-admin-token-for-tests";
+    try {
+      const res = await GET(
+        new Request("https://drawbound.test/api/tachi/diagnostics", {
+          headers: { "x-admin-token": "diagnostics-admin-token-for-tests" },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.node).toBeDefined();
+      expect(body.quorum).toBeDefined();
+    } finally {
+      delete process.env.ADMIN_TOKEN;
+    }
   });
 });

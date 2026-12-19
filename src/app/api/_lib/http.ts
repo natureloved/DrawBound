@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { getSession, safeEqual, sessionTokenFromRequest, type Session } from "@/lib/auth/sessions";
 import { clientIp, rateLimit } from "@/lib/security/rate-limit";
 import { env } from "@/lib/config/env";
@@ -10,15 +11,75 @@ export { sessionTokenFromRequest };
  * fail-closed pipeline: rate limit -> session -> (admin where applicable).
  */
 
+/**
+ * Per-identity rate limiting.
+ *
+ * The old guard keyed every caller to one shared bucket whenever no trusted
+ * proxy was configured, so 60 requests from anyone exhausted the budget for
+ * everyone. Now:
+ * - a presented session token gets its own bucket (keyed by token hash, so
+ *   the bearer value itself is never a map key in logs or dumps);
+ * - a known client IP gets its own bucket as an abuse backstop, at a higher
+ *   cap when a session bucket also applies, so shared NAT egress is not a
+ *   single 60/min budget for a whole building;
+ * - only anonymous callers with no trustworthy IP signal share a bucket,
+ *   which is the local no-proxy deployment case. On Fly, Fly-Client-IP and
+ *   TRUSTED_PROXY_HOPS=1 give every caller a real IP bucket.
+ */
 export function guardRateLimit(request: Request): NextResponse | null {
-  const result = rateLimit(clientIp(request));
-  if (!result.allowed) {
-    return NextResponse.json(
-      { error: "Rate limit exceeded", retryAfterSec: result.retryAfterSec },
-      { status: 429, headers: { "retry-after": String(result.retryAfterSec) } },
-    );
+  const max = env.rateLimitMax();
+  const ip = clientIp(request);
+  const token = sessionTokenFromRequest(request);
+  // Only a valid session earns a per-session bucket: rotating fake token
+  // headers must not mint fresh buckets and defeat the anonymous limit.
+  let validSession = false;
+  if (token) {
+    try {
+      validSession = getSession(token) !== undefined;
+    } catch {
+      validSession = false;
+    }
+  }
+  const checks: Array<{ key: string; max: number }> = [];
+  if (token && validSession) {
+    const fingerprint = createHash("sha256").update(token, "utf8").digest("hex").slice(0, 32);
+    checks.push({ key: `session:${fingerprint}`, max });
+    if (ip !== "client") checks.push({ key: `ip:${ip}`, max: max * 10 });
+  } else {
+    checks.push({ key: `ip:${ip}`, max });
+  }
+  for (const check of checks) {
+    const result = rateLimit(check.key, { max: check.max });
+    if (!result.allowed) {
+      return NextResponse.json(
+        { error: "Rate limit exceeded", retryAfterSec: result.retryAfterSec },
+        { status: 429, headers: { "retry-after": String(result.retryAfterSec) } },
+      );
+    }
   }
   return null;
+}
+
+/** Parse ?limit=&offset= with the store caps applied. */
+export function parsePageParams(url: URL): { limit: number; offset: number } {
+  const rawLimit = Number(url.searchParams.get("limit"));
+  const rawOffset = Number(url.searchParams.get("offset"));
+  return {
+    limit: Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 100,
+    offset: Number.isInteger(rawOffset) && rawOffset > 0 ? rawOffset : 0,
+  };
+}
+
+/** Storage failures surface as 503, never as a successful decision. */
+export function storageUnavailable(error: unknown): NextResponse {
+  console.error("[api] storage unavailable:", error);
+  return NextResponse.json(
+    {
+      error: "Storage unavailable",
+      detail: error instanceof Error ? error.message : "the position store could not be read or written",
+    },
+    { status: 503, headers: { "cache-control": "no-store" } },
+  );
 }
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
@@ -84,4 +145,25 @@ export function hasAdminToken(request: Request): boolean {
   const token = env.adminToken();
   const provided = request.headers.get("x-admin-token") ?? "";
   return Boolean(token && provided && safeEqual(provided, token));
+}
+
+/**
+ * Wrap a route handler so store failures surface as 503 with the reason,
+ * instead of an opaque 500 or, worse, a successful-looking decision.
+ * Non-storage errors are rethrown unchanged.
+ */
+export function withStorageErrorHandling(
+  handler: (request: Request) => Promise<NextResponse>,
+): (request: Request) => Promise<NextResponse> {
+  return async (request: Request) => {
+    try {
+      return await handler(request);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (/corrupt|storage|sqlite|database|EACCES|ENOSPC|EROFS|ENOTDIR|EEXIST/i.test(message)) {
+        return storageUnavailable(error);
+      }
+      throw error;
+    }
+  };
 }

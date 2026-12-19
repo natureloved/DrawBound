@@ -1,43 +1,37 @@
 import { NextResponse } from "next/server";
 import { readTachiSnapshot } from "@/lib/tachi/read-only";
-import { connectVault, getPosition, positionIdForVault } from "@/lib/store";
+import { connectVault, getPosition, positionIdForVault, withPositionLock, PositionCapacityError } from "@/lib/store";
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { isLiveMode } from "@/lib/tachi";
 import { createSession } from "@/lib/auth/sessions";
 import { consumeOwnershipChallenge, isP2trAddress, ownershipBoundToVault, verifyOwnershipSignature } from "@/lib/auth/ownership";
+import { verifyPossessionProof } from "@/lib/auth/possession";
 import { TachiHttpClient } from "@/lib/tachi/http-client";
-import { createHash } from "node:crypto";
-import { badRequest, forbidden, guardRateLimit, hasAdminToken, readJsonBody } from "@/app/api/_lib/http";
+import { badRequest, forbidden, guardRateLimit, withStorageErrorHandling, hasAdminToken, readJsonBody, storageUnavailable } from "@/app/api/_lib/http";
 import { isHex } from "@/lib/wallet/canonical";
+import { canonicalVaultRef } from "@/lib/wallet/address";
+import { demoPositionId, isDemoVault } from "@/lib/demo";
 import { env } from "@/lib/config/env";
 
 export const dynamic = "force-dynamic";
 
-export const KNOWN_DEMO_VAULTS = new Set([
-  "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3", // UI default demo vault
-  "tb1pg9pp730v2mjw6833kgvmkmn7l35whpyzaxsljzyn537cjyyn3j8qtw7lsv", // TACHI_VAULT_REF demo
-  "vault:taurus:signet:drawbound-demo",
-]);
-
-/** Per-visitor demo position id: demo visitors never share a position. */
-export function demoPositionId(vaultRef: string, sessionPublicKey: string): string {
-  return `pos_demo_${createHash("sha256").update(`${vaultRef}:${sessionPublicKey}`, "utf8").digest("hex").slice(0, 32)}`;
-}
-
-export function isDemoVault(ref: string): boolean {
-  if (KNOWN_DEMO_VAULTS.has(ref)) return true;
-  if (ref.startsWith("vault:demo:") || ref.startsWith("tb1pdemo") || ref.includes("drawbound-demo")) return true;
-  return false;
-}
+// Re-exported for existing callers; the canonical implementations live in
+// lib/demo so every route shares the same demo scoping.
+export { demoPositionId, isDemoVault };
+export { KNOWN_DEMO_VAULTS } from "@/lib/demo";
 
 /**
  * Connect a self-custodial vault and open an authenticated session.
  *
- * Body: { vaultRef: string, sessionPublicKey: string (32-byte x-only hex) }
+ * Body: { vaultRef, sessionPublicKey, possessionNonce, possessionSignature }
  *
  * The browser generates an ephemeral Schnorr keypair, keeps the private key,
- * and registers the public key here. Every later draw/repay/unlock must carry
+ * and proves possession of it by signing the single-use challenge from
+ * POST /api/wallet/challenge (bound to the canonical vault ref and the
+ * public key). Registering a public key without that proof used to hand a
+ * session token for another visitor demo position to anyone who knew the
+ * public key, which is not a secret. Every later draw/repay/unlock must carry
  * the returned session token plus a signature by that key. Connecting an
  * already-known vault RESTORES its position (debt, receipts) instead of
  * resetting it.
@@ -46,18 +40,34 @@ export function isDemoVault(ref: string): boolean {
  * the vault. Vault ownership is enforced at the chain level in live mode, where
  * the credit transition must be a Taurus-signed transaction for that vault.
  */
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
   const body = await readJsonBody(request);
-  const vaultRef = typeof body.vaultRef === "string" ? body.vaultRef.trim() : "";
-  if (vaultRef.length <= 4 || vaultRef.length > 200 || /[\u0000-\u0020\u007f]/.test(vaultRef)) {
+  const vaultRefRaw = typeof body.vaultRef === "string" ? body.vaultRef.trim() : "";
+  const vaultRef = canonicalVaultRef(vaultRefRaw);
+  if (vaultRefRaw.length <= 4 || vaultRefRaw.length > 200 || /[\u0000-\u0020\u007f]/.test(vaultRefRaw)) {
     return badRequest("Invalid vault reference");
   }
   const sessionPublicKey = typeof body.sessionPublicKey === "string" ? body.sessionPublicKey.trim().toLowerCase() : "";
   if (!isHex(sessionPublicKey, 32)) {
     return badRequest("sessionPublicKey must be a 32-byte x-only Schnorr public key (64 hex chars)");
+  }
+
+  // Session-key possession proof, required before anything else is trusted
+  // or consumed: the caller must sign the single-use connect challenge with
+  // the private key matching sessionPublicKey.
+  const possessionNonce = typeof body.possessionNonce === "string" ? body.possessionNonce.trim() : "";
+  const possessionSignature = typeof body.possessionSignature === "string" ? body.possessionSignature.trim() : "";
+  if (!possessionNonce || !possessionSignature) {
+    return badRequest(
+      "Connect requires a session-key possession proof: request a challenge from POST /api/wallet/challenge " +
+        "with { vaultRef, sessionPublicKey }, sign it with the session private key, and present possessionNonce and possessionSignature",
+    );
+  }
+  if (!verifyPossessionProof({ vaultRef, sessionPublicKey, nonce: possessionNonce, signature: possessionSignature })) {
+    return forbidden("Session-key possession proof is invalid, expired, or already used; request a new challenge");
   }
 
   // Optional BIP-322 ownership proof: single-use challenge signed by the vault
@@ -82,7 +92,7 @@ export async function POST(request: Request) {
       return badRequest("Ownership signature failed BIP-322 verification");
     }
     ownershipVerified = true;
-    ownershipAddress = ownershipAddrRaw;
+    ownershipAddress = canonicalVaultRef(ownershipAddrRaw);
   }
 
   // Strict mode: a P2TR vault address must come with a valid ownership proof.
@@ -214,76 +224,84 @@ export async function POST(request: Request) {
   // Ownership counts only when the address is bound to the vault by the
   // operator env binding, the pinned position record, or (live mode) the
   // daemon vault record. Unbound signatures fail closed for debt restore.
-  let ownershipBound = false;
-  if (ownershipVerified && ownershipAddress && !demo) {
-    ownershipBound = await ownershipBoundToVault({
-      vaultRef,
-      ownershipAddress,
-      envBindings: env.vaultOwnershipBindings(),
-      pinnedAddress: existing?.ownershipAddress,
-      daemonLookup: isLiveMode()
-        ? async (addr) => {
-            const client = new TachiHttpClient({ timeoutMs: env.liveRequestTimeoutMs() });
-            const list = await client.listVaults(addr);
-            return (list.vaults ?? []).map((v) => v.address);
-          }
-        : undefined,
+  // The debt-restore gate, the connect mutation, and session issuance run
+  // under the position lock with the position re-read inside it: a draw that
+  // commits debt concurrently must not slip past a gate that read debt as
+  // zero, and the connect write must not overwrite that commit.
+  try {
+    return await withPositionLock(positionId, async () => {
+      const current = await getPosition(positionId);
+      let ownershipBound = false;
+      if (ownershipVerified && ownershipAddress && !demo) {
+        ownershipBound = await ownershipBoundToVault({
+          vaultRef,
+          ownershipAddress,
+          envBindings: env.vaultOwnershipBindings(),
+          pinnedAddress: current?.ownershipAddress,
+          daemonLookup: isLiveMode()
+            ? async (addr) => {
+                const client = new TachiHttpClient({ timeoutMs: env.liveRequestTimeoutMs() });
+                const list = await client.listVaults(addr);
+                return (list.vaults ?? []).map((v) => v.address);
+              }
+            : undefined,
+        });
+      }
+      if (ownershipVerified && !ownershipBound && !demo) {
+        ownershipVerified = false;
+      }
+      const requiresOwnershipToRestore =
+        current &&
+        current.debtUnits > 0 &&
+        !demo &&
+        !ownershipBound &&
+        !hasAdminToken(request);
+      if (requiresOwnershipToRestore) {
+        return forbidden(
+          "This vault already has an active position with debt on record; connecting to it requires a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record) or an admin token",
+        );
+      }
+      const position = await connectVault(vaultRef, lockedSats ?? 0, liveProof, {
+        positionId,
+        demo,
+        sessionPublicKey,
+        ownershipAddress: ownershipBound ? ownershipAddress : undefined,
+      });
+      const session = createSession({
+        vaultRef,
+        positionId: position.id,
+        publicKey: sessionPublicKey,
+        ownershipVerified,
+        ownershipAddress,
+      });
+      return NextResponse.json(
+        {
+          ok: true,
+          vaultRef,
+          liveReadOk,
+          lockedSats: lockedSats ?? null,
+          restored: Boolean(current),
+          demo,
+          ownershipVerified,
+          proofSource: liveProof.source ?? "unsigned",
+          proofBasis: process.env.HAT_ORACLE_URL?.trim()
+            ? "oracle-attestation"
+            : liveReadOk
+              ? "live-chain-read"
+              : "modeled-collateral",
+          position,
+          sessionToken: session.token,
+          sessionExpiresAt: new Date(session.expiresAt).toISOString(),
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
     });
+  } catch (error) {
+    if (error instanceof PositionCapacityError) {
+      return NextResponse.json({ error: "Position capacity reached", detail: error.message }, { status: 503 });
+    }
+    return storageUnavailable(error);
   }
-  if (ownershipVerified && !ownershipBound && !demo) {
-    // Signature valid but unbound: do not claim verified ownership.
-    ownershipVerified = false;
-  }
-
-  const requiresOwnershipToRestore =
-    existing &&
-    existing.debtUnits > 0 &&
-    !demo &&
-    !ownershipBound &&
-    !hasAdminToken(request);
-
-  if (requiresOwnershipToRestore) {
-    return forbidden(
-      "This vault already has an active position with debt on record; connecting to it requires a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record) or an admin token",
-    );
-  }
-
-  const position = await connectVault(vaultRef, lockedSats ?? 0, liveProof, {
-    positionId,
-    demo,
-    ownershipAddress: ownershipBound ? ownershipAddress : undefined,
-  });
-  const session = createSession({
-    vaultRef,
-    positionId: position.id,
-    publicKey: sessionPublicKey,
-    ownershipVerified,
-    ownershipAddress,
-  });
-
-  return NextResponse.json(
-    {
-      ok: true,
-      vaultRef,
-      liveReadOk,
-      lockedSats: lockedSats ?? null,
-      restored: Boolean(existing),
-      demo,
-      ownershipVerified,
-      // Honest labelling: `source` is where the health NUMBER came from, `basis` is
-      // what the server actually had available. The previous expression claimed
-      // "live-hat-oracle" whenever a proof carried no source tag — even with no
-      // oracle configured at all.
-      proofSource: liveProof.source ?? "unsigned",
-      proofBasis: process.env.HAT_ORACLE_URL?.trim()
-        ? "oracle-attestation"
-        : liveReadOk
-          ? "live-chain-read"
-          : "modeled-collateral",
-      position,
-      sessionToken: session.token,
-      sessionExpiresAt: new Date(session.expiresAt).toISOString(),
-    },
-    { headers: { "cache-control": "no-store" } },
-  );
 }
+
+export const POST = withStorageErrorHandling(postHandler);

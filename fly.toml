@@ -7,6 +7,12 @@ primary_region = "iad"
 [env]
   PORT = "3000"
   DATA_DIR = "/app/.data"
+  # Durable backend on the mounted volume; the JSON store is a local
+  # rehearsal format and live mode refuses it at boot.
+  DB_BACKEND = "sqlite"
+  # Fly edge is the one trusted proxy hop: rate limiting keys on the real
+  # client IP (Fly-Client-IP / X-Forwarded-For) instead of one shared bucket.
+  TRUSTED_PROXY_HOPS = "1"
   NODE_ENV = "production"
   APP_MODE = "fixture"
   PROOF_MODE = "fixture"

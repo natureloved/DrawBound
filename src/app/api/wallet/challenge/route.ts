@@ -1,27 +1,43 @@
 import { NextResponse } from "next/server";
 import { issueOwnershipChallenge } from "@/lib/auth/ownership";
+import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { badRequest, guardRateLimit, readJsonBody } from "@/app/api/_lib/http";
+import { canonicalVaultRef } from "@/lib/wallet/address";
+import { isHex } from "@/lib/wallet/canonical";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/wallet/challenge — request a single-use BIP-322 ownership challenge.
+ * POST /api/wallet/challenge — request single-use connect challenges.
  *
- * Body: { vaultRef: string }
- * Returns { challenge, nonce, expiresAt }. The operator signs `challenge` with
- * the vault user key (BIP-322 simple signature) and presents nonce + signature
- * + ownership address on /api/wallet/connect.
+ * Body: { vaultRef: string, sessionPublicKey?: string }
+ * Returns the BIP-322 ownership challenge { challenge, nonce, expiresAt }
+ * and, when sessionPublicKey is presented, a session-key possession
+ * challenge { possession: { challenge, nonce, expiresAt } } that connect
+ * requires: sign possession.challenge with the session private key and
+ * present possessionNonce plus possessionSignature to /api/wallet/connect.
+ * The vault ref is canonicalized before either challenge is bound to it, so
+ * an uppercase bech32 spelling cannot split the binding.
  */
 export async function POST(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
   const body = await readJsonBody(request);
-  const vaultRef = typeof body.vaultRef === "string" ? body.vaultRef.trim() : "";
-  if (vaultRef.length <= 4 || vaultRef.length > 200 || /[\u0000-\u0020\u007f]/.test(vaultRef)) {
+  const vaultRefRaw = typeof body.vaultRef === "string" ? body.vaultRef.trim() : "";
+  if (vaultRefRaw.length <= 4 || vaultRefRaw.length > 200 || /[\u0000-\u0020\u007f]/.test(vaultRefRaw)) {
     return badRequest("Invalid vault reference");
   }
+  const vaultRef = canonicalVaultRef(vaultRefRaw);
 
   const issued = issueOwnershipChallenge(vaultRef);
-  return NextResponse.json(issued, { headers: { "cache-control": "no-store" } });
+  const sessionPublicKey = typeof body.sessionPublicKey === "string" ? body.sessionPublicKey.trim().toLowerCase() : "";
+  if (sessionPublicKey && !isHex(sessionPublicKey, 32)) {
+    return badRequest("sessionPublicKey must be a 32-byte x-only Schnorr public key (64 hex chars)");
+  }
+  const possession = sessionPublicKey ? issuePossessionChallenge(vaultRef, sessionPublicKey) : undefined;
+  return NextResponse.json(
+    { ...issued, vaultRef, ...(possession ? { possession } : {}) },
+    { headers: { "cache-control": "no-store" } },
+  );
 }

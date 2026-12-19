@@ -13,12 +13,11 @@ import { canTransition } from "@/lib/domain/state-machine";
 import type { CreditPosition } from "@/lib/domain/types";
 import { deriveHealthProof } from "@/lib/proofs/derive";
 import { authenticateAction } from "@/lib/auth/action-auth";
-import { badRequest, guardRateLimit, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
-import { addReceipt, commitTransition, forgetProcessedDraw, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
-
+import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
+import { addReceipt, commitTransition, forgetProcessedDraw, deleteTransitionJournal, journalIdForFingerprint, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
@@ -80,6 +79,7 @@ export async function POST(request: Request) {
     }
     if (reconciliation.status === "failed") {
       await forgetProcessedDraw(fingerprint);
+        await deleteTransitionJournal(journalIdForFingerprint(fingerprint));
     } else {
       const repayable = Math.min(amount, atJournal.debtUnits);
       const next = applyRepay(atJournal, repayable);
@@ -108,7 +108,7 @@ export async function POST(request: Request) {
         transitionRef: `satvm:live:repay:${reconciliation.txHash}`,
         createdAt: new Date().toISOString(),
       });
-      await commitTransition(next, receipt);
+      await commitTransition(next, receipt, journalIdForFingerprint(fingerprint));
       await rememberProcessedDraw(fingerprint, receipt);
       return NextResponse.json({ decision: "ALLOW", receipt, position: next, idempotent: true, reconciled: true });
     }
@@ -188,21 +188,19 @@ export async function POST(request: Request) {
   }
 
   const txHex = typeof body.txHex === "string" && body.txHex.trim() ? body.txHex.trim() : undefined;
-  // A zero repayable amount in live mode moves no value: there is no
-  // principal output to verify and no transaction to broadcast. It is a
-  // ledger no-op, not a self-payment.
   const outcome =
     repayable === 0 && isLiveMode()
-      ? ({ ok: true, transition: undefined } as const)
+      ? ({ ok: true, transition: undefined, journalId: undefined } as const)
       : await submitLiveTransition({
           positionId: current.id,
           action: "REPAY",
           amount: repayable,
+          nonce,
+          fingerprint,
           txHex,
           vaultRef: current.vaultRef,
           requireTxHexInLiveMode: true,
-        });
-  if (!outcome.ok) {
+        });  if (!outcome.ok) {
     const receipt = createReceipt({
       id: createReceiptId(),
       positionId: current.id,
@@ -212,19 +210,16 @@ export async function POST(request: Request) {
       result: "DENY",
       reason: outcome.reason,
       resultingState: current.state,
-      transitionRef: outcome.pending ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
+      transitionRef: outcome.pending || outcome.pendingTxHash || outcome.journaled ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
       createdAt: new Date().toISOString(),
     });
     await addReceipt(receipt);
-    // A repayment whose broadcast is ambiguous is journaled like a draw,
-    // hash or not: re-broadcasting it is not the fix, reconciliation is.
-    if (outcome.pending) await rememberProcessedDraw(fingerprint, receipt);
-    return NextResponse.json({
+    if (outcome.pending || outcome.pendingTxHash || outcome.journaled) await rememberProcessedDraw(fingerprint, receipt);    return NextResponse.json({
       decision: "DENY",
       reason: outcome.reason,
       receipt,
       position: current,
-      ...(outcome.pending ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
+      ...(outcome.pending || outcome.journaled ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
     });
   }
   const transition = outcome.transition;
@@ -241,8 +236,10 @@ export async function POST(request: Request) {
     transitionRef: transition?.transitionRef,
     createdAt: new Date().toISOString(),
   });
-  await commitTransition(next, receipt);
+  await commitTransition(next, receipt, outcome.journalId);
   await rememberProcessedDraw(fingerprint, receipt);
   return NextResponse.json({ decision: "ALLOW", receipt, position: next, ...(isLiveMode() && transition ? { transition } : {}) });
   });
 }
+
+export const POST = withStorageErrorHandling(postHandler);

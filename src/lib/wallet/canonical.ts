@@ -1,4 +1,7 @@
 import { schnorr } from "@noble/curves/secp256k1.js";
+import { canonicalVaultRef } from "./address";
+
+export { canonicalVaultRef, canonicalAddress } from "./address";
 import { hexToBytes } from "@noble/hashes/utils.js";
 
 /**
@@ -47,7 +50,7 @@ export function canonicalTransitionMessage(fields: CanonicalTransitionFields): s
   if (!Number.isInteger(fields.nonce) || fields.nonce < 0) {
     throw new Error("Canonical message nonce must be a non-negative integer");
   }
-  return `DrawBound:v1:${fields.positionId}:${fields.vaultRef}:${fields.action}:${fields.amount}:${fields.nonce}`;
+  return `DrawBound:v1:${fields.positionId}:${canonicalVaultRef(fields.vaultRef)}:${fields.action}:${fields.amount}:${fields.nonce}`;
 }
 
 export function bytesToHex(bytes: Uint8Array): string {

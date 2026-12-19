@@ -5,7 +5,7 @@ import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { getPosition, setProof } from "@/lib/store";
 import { isLiveMode } from "@/lib/tachi";
-import { resolveSession, guardRateLimit, readJsonBody, unauthorized } from "@/app/api/_lib/http";
+import { resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, unauthorized } from "@/app/api/_lib/http";
 import { env } from "@/lib/config/env";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +38,7 @@ export async function GET() {
   );
 }
 
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
@@ -78,3 +78,5 @@ export async function POST(request: Request) {
     mode: isLiveMode() ? "LIVE" : "FIXTURE",
   });
 }
+
+export const POST = withStorageErrorHandling(postHandler);

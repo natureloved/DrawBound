@@ -129,7 +129,8 @@ import { POST as drawPost } from "@/app/api/draw/route";
 import { GET as healthGet } from "@/app/api/health/route";
 import { clearSessions, SESSION_HEADER } from "@/lib/auth/sessions";
 import { clearRateLimits } from "@/lib/security/rate-limit";
-import { generateSessionKeypair } from "@/lib/wallet/canonical";
+import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
+import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { positionIdForVault, resetStore } from "@/lib/store";
 import { resetTachiAdapterCache } from "@/lib/tachi";
@@ -146,7 +147,13 @@ function jsonRequest(url: string, body: unknown, token?: string): Request {
 
 async function connectLiveSession() {
   const kp = generateSessionKeypair();
-  const response = await connectPost(jsonRequest("/api/wallet/connect", { vaultRef: VAULT, sessionPublicKey: kp.publicKey }));
+  const possession = issuePossessionChallenge(VAULT, kp.publicKey);
+  const response = await connectPost(jsonRequest("/api/wallet/connect", {
+    vaultRef: VAULT,
+    sessionPublicKey: kp.publicKey,
+    possessionNonce: possession.nonce,
+    possessionSignature: signCanonical(possession.challenge, kp.privateKey),
+  }));
   const data = await response.json();
   return { response, data, privateKey: kp.privateKey, publicKey: kp.publicKey };
 }

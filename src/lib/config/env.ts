@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 
 /**
  * Typed, validated environment configuration.
@@ -71,8 +72,10 @@ const envSchema = z.object({
   // When true, connecting a P2TR vault address requires a valid BIP-322
   // ownership proof (fixture-style vault refs stay exempt).
   REQUIRE_OWNERSHIP_PROOF: z.enum(BOOL_STRINGS).default("false"),
-  // Storage backend: json (default, single file) or sqlite (node:sqlite, durable).
-  DB_BACKEND: z.enum(["json", "sqlite"]).default("json"),
+  // Storage backend: sqlite (node:sqlite, durable) or json (single file,
+  // local fixture rehearsal). Unset defaults to sqlite for durable
+  // deployments; see storageBackend() below.
+  DB_BACKEND: z.enum(["json", "sqlite"]).optional(),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
@@ -116,6 +119,14 @@ function looksLikeP2trForNetwork(value: string, network: string): boolean {
 export function validatePolicy(source: NodeJS.ProcessEnv = process.env): void {
   const live = readBoolFrom(source, "LIVE_TACHI_ENABLED") || source.PROOF_MODE === "live";
   if (!live) return;
+
+  if (source.DB_BACKEND?.trim() === "json") {
+    invalid(
+      "DB_BACKEND",
+      "live mode requires the durable sqlite backend: the JSON store rewrites the whole file per mutation " +
+        "and cannot journal a broadcast atomically with the position commit. Set DB_BACKEND=sqlite and mount DATA_DIR.",
+    );
+  }
 
   const hasOracle = Boolean(source.HAT_ORACLE_URL?.trim());
   const hasAllowlist = Boolean(source.PROOF_RELAY_PUBLIC_KEYS?.trim());
@@ -323,15 +334,23 @@ export const env = {
     const out: Record<string, string> = {};
     for (const pair of readList("VAULT_OWNERSHIP_BINDINGS")) {
       const eq = pair.lastIndexOf("=");
-      if (eq > 0) out[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+      if (eq > 0) out[canonicalVaultRef(pair.slice(0, eq).trim())] = canonicalVaultRef(pair.slice(eq + 1).trim());
     }
     return out;
   },
   storageBackend(): "json" | "sqlite" {
     const raw = process.env.DB_BACKEND;
-    if (raw === undefined || raw === "") return "json";
-    if (raw !== "json" && raw !== "sqlite") invalid("DB_BACKEND", `expected "json" or "sqlite", got "${raw}"`);
-    return raw;
+    if (raw !== undefined && raw !== "") {
+      if (raw !== "json" && raw !== "sqlite") invalid("DB_BACKEND", `expected "json" or "sqlite", got "${raw}"`);
+      return raw;
+    }
+    // Durable default: a deployment that declares durable storage (DATA_DIR
+    // set in production, as the Docker image and fly.toml do) or arms live
+    // mode gets sqlite without having to remember the switch. Ephemeral
+    // fixture demos keep the JSON file, which now fails closed on corruption
+    // and write errors instead of silently losing state.
+    const durableDeclared = process.env.NODE_ENV === "production" && Boolean(process.env.DATA_DIR?.trim());
+    return durableDeclared || env.liveEnabled() ? "sqlite" : "json";
   },
   rateLimitMax(): number {
     return readInt("RATE_LIMIT_MAX", 60);
@@ -340,7 +359,9 @@ export const env = {
     return readInt("RATE_LIMIT_WINDOW_MS", 60_000);
   },
   allowedVaultRefs(): string[] {
-    return readList("ALLOWED_VAULT_REFS");
+    // Canonicalized so an uppercase bech32 spelling in the allowlist (or in
+    // a connect request) cannot split one vault into two identities.
+    return readList("ALLOWED_VAULT_REFS").map(canonicalVaultRef);
   },
   proofRelayPublicKeys(): string[] {
     return readList("PROOF_RELAY_PUBLIC_KEYS");
@@ -365,7 +386,11 @@ export const env = {
    * bucket (safe-by-default against header-rotation bypass).
    */
   trustedProxyHops(): number {
-    return readInt("TRUSTED_PROXY_HOPS", 0);
+    const raw = process.env.TRUSTED_PROXY_HOPS;
+    if (raw === undefined || raw === "") return 0;
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < 0) invalid("TRUSTED_PROXY_HOPS", `expected a non-negative integer, got "${raw}"`);
+    return parsed;
   },
   /**
    * Local-demo escape hatch: when ADMIN_TOKEN is unset, destructive routes stay

@@ -3,7 +3,17 @@ import { isTachiLiveError } from "@/lib/tachi/errors";
 import type { TachiTransitionReceipt, TransitionReconciliation } from "@/lib/tachi/adapter";
 import type { DecisionReceipt } from "@/lib/domain/types";
 import { createHash } from "node:crypto";
-import { getSeenTx, rememberSeenTx } from "@/lib/store";
+import {
+  blockingJournals,
+  claimSeenTx,
+  deleteTransitionJournal,
+  journalIdForFingerprint,
+  prepareTransitionJournal,
+  rememberSeenTx,
+  updateTransitionJournal,
+} from "@/lib/store";
+import type { TransitionJournalEntry } from "@/lib/domain/types";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 
 export function txFingerprint(txHex: string): string {
   const normalized = txHex.trim().replace(/^0x/i, "").replace(/\s+/g, "").toLowerCase();
@@ -13,40 +23,41 @@ export function txFingerprint(txHex: string): string {
 /**
  * Shared live-transition submission for /api/draw, /api/repay and /api/unlock.
  *
- * Two things are decided here rather than in each route, because they must not
- * diverge between them:
+ * Ordering is the safety property, and it is decided here so the three
+ * routes cannot diverge:
  *
- * 1. **`vaultRef` is always passed.** The allowlist and the network binding are
- *    properties of the vault, and a transition that does not name its vault cannot
- *    be checked against either.
+ * 1. The txHex fingerprint is atomically CLAIMED for this exact transition
+ *    context before anything is broadcast. Two concurrent transitions on
+ *    different positions presenting the same bytes cannot both pass: the
+ *    loser sees the existing claim and is refused. Reuse for another
+ *    position, action, amount, or nonce is refused; an exact-context retry
+ *    of the same bytes remains allowed.
+ * 2. A write-ahead journal entry is durably persisted BEFORE broadcast. If
+ *    the process dies after the daemon accepts the transaction but before
+ *    the local commit lands, recovery finds the journal, freezes the
+ *    position, and binds the idempotency fingerprint to a reconciliation
+ *    receipt instead of letting a retry broadcast a second transaction.
+ * 3. Only then is the transaction broadcast. Success marks the journal
+ *    BROADCAST and the route clears it inside the same backend step that
+ *    commits position plus receipt. An ambiguous outcome marks it PENDING.
+ *    A definitive rejection deletes the journal so a corrected retry is
+ *    possible; the seen-tx claim is kept, so those exact bytes still cannot
+ *    be repurposed for a different transition.
  *
- * 2. **An ambiguous broadcast is reported as `pending`, not as a plain failure.**
- *    "The daemon accepted the transaction but we did not observe it commit" is a
- *    different fact from "the daemon rejected it": the first may still become a
- *    real on-chain transition, so the caller must journal the hash and never
- *    re-broadcast the same transition blindly. A rejection carries no hash and is
- *    safe to retry with a corrected transaction. A retry of an ambiguous
- *    broadcast must re-submit the exact same txHex bytes (the daemon treats a
- *    duplicate as accepted) and never rebuild or re-sign: a rebuild produces
- *    different bytes and a second transaction, and the daemon does not enforce
- *    transfer nonces — replay protection comes from spending the input VTXOs.
+ * A position with a RECONCILE_REQUIRED journal refuses every new live
+ * transition until an operator reconciles or resets.
  */
 export type TransitionOutcome =
-  | { ok: true; transition: TachiTransitionReceipt }
+  | { ok: true; transition: TachiTransitionReceipt; journalId?: string }
   | {
       ok: false;
       reason: string;
-      /**
-       * True when the broadcast outcome is ambiguous (accepted but not
-       * observed committed, or the broadcast call itself threw). The caller
-       * MUST journal the denial receipt so a retry reconciles instead of
-       * re-broadcasting — including when no hash is known yet.
-       */
       pending?: boolean;
       pendingTxHash?: string;
+      journalId?: string;
+      journaled?: boolean;
     };
 
-/** Journal reference for an ambiguous broadcast; "unknown" when no hash exists. */
 export function pendingTransitionRef(txHash?: string): string {
   return `satvm:live:pending:${txHash ?? "unknown"}`;
 }
@@ -61,12 +72,6 @@ export function pendingTxHashFromReceipt(receipt: DecisionReceipt): string | und
   return hash && hash !== "unknown" ? hash : undefined;
 }
 
-/**
- * Ask the daemon what became of a journaled ambiguous broadcast. Never
- * re-broadcasts. A pending entry with no hash, a fixture adapter, or an
- * unreachable daemon all stay "pending": the journal keeps blocking blind
- * retries until a terminal answer exists.
- */
 export async function reconcilePendingReceipt(
   receipt: DecisionReceipt,
 ): Promise<TransitionReconciliation> {
@@ -76,35 +81,74 @@ export async function reconcilePendingReceipt(
   if (!adapter.reconcileTransition) return { status: "pending", txHash, log: "adapter cannot reconcile by hash" };
   return adapter.reconcileTransition(txHash);
 }
-
 export async function submitLiveTransition(input: {
   positionId: string;
   action: "DRAW" | "REPAY" | "UNLOCK";
   amount: number;
+  nonce: number;
+  /** Idempotency fingerprint of the signed request; keys the journal. */
+  fingerprint: string;
   proofDigest?: string;
   txHex?: string;
   vaultRef: string;
-  /**
-   * Live mode refuses a transition with no real signed transaction. Callers check
-   * this themselves for the denial-receipt they write; the helper only enforces it
-   * when asked, so fixture mode keeps its simulated path.
-   */
   requireTxHexInLiveMode?: boolean;
 }): Promise<TransitionOutcome> {
-  const { requireTxHexInLiveMode, ...transitionInput } = input;
-  // Seen-tx registry: the same txHex bytes may only ever serve the exact
-  // transition context that first used them. Reuse for another position,
-  // action, or amount is rejected before broadcast; an exact-context retry
-  // (ambiguous broadcast) remains allowed.
-  let fingerprint: string | undefined;
-  if (isLiveMode() && transitionInput.txHex) {
-    fingerprint = txFingerprint(transitionInput.txHex);
-    const seen = await getSeenTx(fingerprint);
+  const { requireTxHexInLiveMode, fingerprint, nonce, ...transitionInput } = input;
+  transitionInput.vaultRef = canonicalVaultRef(transitionInput.vaultRef);
+
+  if (!isLiveMode()) {
+    try {
+      const transition = await getTachiAdapter().submitCreditTransition(transitionInput);
+      return { ok: true, transition };
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error && error.message ? error.message : "Transition failed" };
+    }
+  }
+
+  if (requireTxHexInLiveMode && !transitionInput.txHex) {
+    return { ok: false, reason: "Live mode requires a real Taurus-signed txHex to broadcast" };
+  }
+
+  const blocking = await blockingJournals(transitionInput.positionId);
+  if (blocking.length > 0) {
+    return {
+      ok: false,
+      reason:
+        "This position has an unresolved broadcast journal from a previous crash or ambiguous outcome; " +
+        "it is frozen pending operator reconciliation and no new live transition will be broadcast",
+      pending: true,
+      pendingTxHash: blocking[0].txHash,
+      journalId: blocking[0].id,
+    };
+  }
+
+  const txFp = transitionInput.txHex ? txFingerprint(transitionInput.txHex) : undefined;
+  const journalId = journalIdForFingerprint(fingerprint);
+  const now = new Date().toISOString();
+
+  if (txFp) {
+    let existing;
+    try {
+      existing = await claimSeenTx({
+        fingerprint: txFp,
+        positionId: transitionInput.positionId,
+        action: transitionInput.action,
+        amount: transitionInput.amount,
+        nonce,
+        createdAt: now,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `Could not durably claim the transaction before broadcast; refusing to broadcast: ${error instanceof Error ? error.message : "storage error"}`,
+      };
+    }
     if (
-      seen &&
-      (seen.positionId !== transitionInput.positionId ||
-        seen.action !== transitionInput.action ||
-        seen.amount !== transitionInput.amount)
+      existing &&
+      (existing.positionId !== transitionInput.positionId ||
+        existing.action !== transitionInput.action ||
+        existing.amount !== transitionInput.amount ||
+        (existing.nonce !== undefined && existing.nonce !== nonce))
     ) {
       return {
         ok: false,
@@ -112,49 +156,107 @@ export async function submitLiveTransition(input: {
       };
     }
   }
-  if (requireTxHexInLiveMode && isLiveMode() && !transitionInput.txHex) {
-    return { ok: false, reason: "Live mode requires a real Taurus-signed txHex to broadcast" };
+
+  const journal: TransitionJournalEntry = {
+    id: journalId,
+    fingerprint,
+    positionId: transitionInput.positionId,
+    vaultRef: transitionInput.vaultRef,
+    action: transitionInput.action,
+    amount: transitionInput.amount,
+    nonce,
+    ...(txFp ? { txFingerprint: txFp } : {}),
+    status: "PREPARED",
+    createdAt: now,
+    updatedAt: now,
+  };
+  let existingJournal;
+  try {
+    existingJournal = await prepareTransitionJournal(journal);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Could not durably journal the transition before broadcast; refusing to broadcast: ${error instanceof Error ? error.message : "storage error"}`,
+    };
   }
-  // Bind the txHex to this transition context BEFORE broadcast: a crash
-  // mid-broadcast must not leave bytes that a later request can re-purpose
-  // for a different position, action or amount.
-  if (fingerprint) {
-    await rememberSeenTx({
-      fingerprint,
-      positionId: transitionInput.positionId,
-      action: transitionInput.action,
-      amount: transitionInput.amount,
-      createdAt: new Date().toISOString(),
-    });
+  if (existingJournal) {
+    // A previous attempt with this exact signed request already journaled
+    // (and may already have broadcast). Never broadcast again blind.
+    return {
+      ok: false,
+      reason:
+        "This transition was already journaled by a previous attempt and its broadcast outcome is not " +
+        "locally committed; refusing to re-broadcast pending reconciliation",
+      pending: true,
+      pendingTxHash: existingJournal.txHash,
+      journalId,
+      journaled: true,
+    };
   }
   try {
     const transition = await getTachiAdapter().submitCreditTransition(transitionInput);
-    if (fingerprint) {
-      await rememberSeenTx({
-        fingerprint,
+    try {
+      await updateTransitionJournal({
+        ...journal,
+        status: "BROADCAST",
         txHash: transition.txHash,
-        positionId: transitionInput.positionId,
-        action: transitionInput.action,
-        amount: transitionInput.amount,
-        createdAt: new Date().toISOString(),
+        transitionRef: transition.transitionRef,
+        updatedAt: new Date().toISOString(),
       });
-    }
-    return { ok: true, transition };
-  } catch (error) {
-    const reason = error instanceof Error && error.message ? error.message : "Live credit transition failed";
-    if (isTachiLiveError(error, "UNCONFIRMED")) {
-      if (fingerprint) {
+      if (txFp) {
         await rememberSeenTx({
-          fingerprint,
-          txHash: error.txHash,
+          fingerprint: txFp,
+          txHash: transition.txHash,
           positionId: transitionInput.positionId,
           action: transitionInput.action,
           amount: transitionInput.amount,
-          createdAt: new Date().toISOString(),
+          nonce,
+          createdAt: now,
         });
       }
-      return { ok: false, reason, pending: true, pendingTxHash: error.txHash };
+    } catch (error) {
+      // The daemon accepted it but the journal update failed. Report pending
+      // so the route freezes and journals the hash instead of committing a
+      // position state the store cannot prove.
+      return {
+        ok: false,
+        reason: `Broadcast accepted but journal update failed; reconcile before retrying: ${error instanceof Error ? error.message : "storage error"}`,
+        pending: true,
+        pendingTxHash: transition.txHash,
+        journalId,
+        journaled: true,
+      };    }
+    return { ok: true, transition, journalId };
+  } catch (error) {
+    const reason = error instanceof Error && error.message ? error.message : "Live credit transition failed";
+    if (isTachiLiveError(error, "UNCONFIRMED")) {
+      try {
+        await updateTransitionJournal({
+          ...journal,
+          status: "PENDING",
+          txHash: error.txHash,
+          updatedAt: new Date().toISOString(),
+        });
+        if (txFp) {
+          await rememberSeenTx({
+            fingerprint: txFp,
+            txHash: error.txHash,
+            positionId: transitionInput.positionId,
+            action: transitionInput.action,
+            amount: transitionInput.amount,
+            nonce,
+            createdAt: now,
+          });
+        }
+      } catch {
+        // The PREPARED journal already on disk is enough for recovery to
+        // freeze the position; the hash is also returned to the caller.
+      }
+      return { ok: false, reason, pending: true, pendingTxHash: error.txHash, journalId, journaled: true };
     }
+    // Definitive rejection: no broadcast landed, so the journal can go and a
+    // corrected retry may proceed. The seen-tx claim stays.
+    await deleteTransitionJournal(journalId).catch(() => undefined);
     return { ok: false, reason };
   }
 }

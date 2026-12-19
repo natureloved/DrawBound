@@ -25,6 +25,7 @@
 import { chainIdForWalletChain } from "@tachibtc/taurus-vault-core";
 import { decodeSegwitAddress } from "@/lib/wallet/bech32";
 import { env } from "@/lib/config/env";
+import { canonicalVaultRef } from "@/lib/wallet/address";
 import { TachiLiveError } from "./errors";
 
 export type TachiLiveNetwork = "signet" | "regtest" | "mainnet";
@@ -38,7 +39,8 @@ export const BECH32_HRP: Record<TachiLiveNetwork, string> = {
 
 /** Fixture-style vault references (`vault:taurus:signet:…`) — never a chain address. */
 export function isFixtureVaultRef(ref: string): boolean {
-  return ref.startsWith("vault:") || ref.includes("drawbound-demo") || ref.startsWith("tb1pdemo");
+  const canonical = canonicalVaultRef(ref).toLowerCase();
+  return canonical.startsWith("vault:") || canonical.includes("drawbound-demo") || canonical.startsWith("tb1pdemo");
 }
 
 /**

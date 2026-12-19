@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getReceipts } from "@/lib/store";
-import { resolveSession, guardRateLimit, unauthorized, hasAdminToken } from "@/app/api/_lib/http";
+import { countReceipts, getReceipts } from "@/lib/store";
+import { resolveSession, guardRateLimit, unauthorized, hasAdminToken, parsePageParams, storageUnavailable } from "@/app/api/_lib/http";
 
 export const dynamic = "force-dynamic";
 
@@ -33,8 +33,14 @@ export async function GET(request: Request) {
   }
 
   const positionId = session?.positionId ?? (admin ? (requested ?? undefined) : undefined);
-  return NextResponse.json(
-    { receipts: await getReceipts(positionId) },
-    { headers: { "cache-control": "no-store" } },
-  );
+  const page = parsePageParams(url);
+  try {
+    const [receipts, total] = await Promise.all([getReceipts(positionId, page), countReceipts(positionId)]);
+    return NextResponse.json(
+      { receipts, pagination: { ...page, total, returned: receipts.length, hasMore: page.offset + receipts.length < total } },
+      { headers: { "cache-control": "no-store" } },
+    );
+  } catch (error) {
+    return storageUnavailable(error);
+  }
 }
