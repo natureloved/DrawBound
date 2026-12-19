@@ -1,31 +1,25 @@
 /**
  * DrawBound brand mark — the single source of truth for the logo.
  *
- * The mark features the protocol's signature interlaced ribbon curves:
- * the solid gold curve represents credit drawn, intertwined with the dashed
- * proof-green curve representing the real-time covenant proof bound.
- *
- * This component exists so the mark is defined once with unique per-instance
- * gradient IDs (via React useId()) to avoid SVG ID collisions across the page.
+ * Ramp Editorial identity (option 1, "Bound D"): a deep-green rounded square
+ * carrying a lime D whose bowl is closed by the vertical bound bar. The limit
+ * is inside the letter — credit drawn up to the bar, never past it. The mark
+ * is drawn on a 28-unit grid (see docs/brand.md for construction, clearspace
+ * and minimum size) and stays legible at 16px favicon size because it is one
+ * letterform and one bar, nothing else.
  */
-
-import { useId } from "react";
 
 export type LogoMarkProps = {
   /** Rendered size in px (both width and height). */
   size?: number;
-  /** Unique suffix. Defaults to a React useId() so multiple marks never collide. */
+  /** Kept for call-site compatibility; the mark needs no per-instance IDs. */
   uid?: string;
   className?: string;
   /** Set false to hide from screen readers (e.g. beside a text wordmark). */
   decorative?: boolean;
 };
 
-export function LogoMark({ size = 28, uid, className, decorative = true }: LogoMarkProps) {
-  const auto = useId();
-  const id = uid ?? auto;
-  const grad = `dbLogoGrad${id}`;
-
+export function LogoMark({ size = 28, className, decorative = true }: LogoMarkProps) {
   return (
     <svg
       viewBox="0 0 28 28"
@@ -38,29 +32,16 @@ export function LogoMark({ size = 28, uid, className, decorative = true }: LogoM
       focusable="false"
       fill="none"
     >
-      <rect width="28" height="28" rx="7" fill="#0a0908" />
-      <rect x="2" y="2" width="24" height="24" rx="6" fill="none" stroke={`url(#${grad})`} strokeWidth="1.5" />
+      <rect width="28" height="28" rx="7" fill="#0b3d2e" />
+      {/* D stem and bowl */}
       <path
-        d="M8 18 Q14 8 20 14 Q14 20 8 12"
-        fill="none"
-        stroke="#e8a04e"
-        strokeWidth="1.5"
-        strokeLinecap="round"
+        d="M9.5 21.5v-15h4.25a7.5 7.5 0 0 1 0 15H9.5Z"
+        stroke="#c6f24e"
+        strokeWidth="3"
+        strokeLinejoin="round"
       />
-      <path
-        d="M8 14 Q14 20 20 10"
-        fill="none"
-        stroke="#5fb878"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeDasharray="2 2"
-      />
-      <defs>
-        <linearGradient id={grad} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#e8a04e" />
-          <stop offset="1" stopColor="#5fb878" />
-        </linearGradient>
-      </defs>
+      {/* The bound bar: the hard limit inside the letter */}
+      <rect x="17.75" y="9" width="2.5" height="10" rx="1.25" fill="#c6f24e" opacity="0.55" />
     </svg>
   );
 }

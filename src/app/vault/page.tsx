@@ -519,6 +519,13 @@ export default function VaultPage() {
     proof && proof.verification === "VERIFIED" && isFresh && proof.healthBps >= (position?.minHealthBps ?? 12500)
       ? "HEALTHY"
       : "BLOCKED";
+  const amountUnits = Number(amount) || 0;
+  const availableUnits = position ? Math.max(0, position.creditLimitUnits - position.debtUnits) : 0;
+  const pastProof = Boolean(position) && amountUnits > availableUnits;
+  const healthAfterBps =
+    position && position.debtUnits + amountUnits > 0
+      ? Math.round((position.collateralSats / ((position.debtUnits + amountUnits) * 10)) * 10000)
+      : null;
   const progress = useMemo(
     () => (position && position.creditLimitUnits > 0 ? Math.min(100, (position.debtUnits / position.creditLimitUnits) * 100) : 0),
     [position],
@@ -527,7 +534,7 @@ export default function VaultPage() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] pb-[env(safe-area-inset-bottom)]">
       {/* Ambient glows */}
-      <div className="ambient-glow" style={{ width: "500px", height: "500px", background: "rgba(232,160,78,0.07)", top: "-180px", left: "-160px" }} />
+      <div className="ambient-glow" style={{ width: "500px", height: "500px", background: "rgba(11,61,46,0.07)", top: "-180px", left: "-160px" }} />
 
       {/* Topbar */}
       <header className="fixed top-0 left-0 right-0 z-50 nav-blur pt-[env(safe-area-inset-top)] border-b border-[var(--border-soft)]">
@@ -536,8 +543,8 @@ export default function VaultPage() {
             <div className="vault-logo-glow">
               <LogoMark size={28} uid="Vault" />
             </div>
-            <span className="font-display text-lg font-medium tracking-tight hidden sm:inline group-hover:text-gold transition-colors">DrawBound</span>
-            <span className="vault-badge">VAULT TERMINAL</span>
+            <span className="text-lg font-bold tracking-tight hidden sm:inline">DrawBound</span>
+            <span className="vault-badge">Vault terminal</span>
           </Link>
 
           <div className="flex items-center gap-2 sm:gap-3">
@@ -602,13 +609,13 @@ export default function VaultPage() {
         <div className="vault-banner mb-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[rgba(232,160,78,0.12)] border border-[rgba(232,160,78,0.25)] flex items-center justify-center shrink-0 text-base">
+              <div className="w-9 h-9 rounded-xl bg-[rgba(11,61,46,0.12)] border border-[rgba(11,61,46,0.25)] flex items-center justify-center shrink-0 text-base">
                 ⚡
               </div>
               <div>
                 <div className="text-xs font-mono font-medium text-[var(--gold)] flex items-center gap-2">
                   <span>SATVM PROOF-BOUND CREDIT GATE</span>
-                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[rgba(95,184,120,0.15)] text-[var(--proof)] border border-[rgba(95,184,120,0.3)]">
+                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-[rgba(6,118,71,0.15)] text-[var(--proof)] border border-[rgba(6,118,71,0.3)]">
                     ACTIVE
                   </span>
                 </div>
@@ -649,7 +656,7 @@ export default function VaultPage() {
               transition={reduced ? { duration: 0.15 } : { type: "spring", stiffness: 320, damping: 28 }}
               className={`p-4 rounded-xl mb-6 flex items-start gap-3 text-sm font-mono border ${
                 notice.tone === "allow"
-                  ? "bg-[rgba(95,184,120,0.1)] border-[var(--proof)] text-[var(--proof-soft)]"
+                  ? "bg-[rgba(6,118,71,0.1)] border-[var(--proof)] text-[var(--proof-soft)]"
                   : notice.tone === "deny"
                     ? "bg-[rgba(226,109,105,0.1)] border-[var(--danger)] text-[var(--danger-soft)]"
                     : "bg-[var(--surface)] border-[var(--border)] text-[var(--text)]"
@@ -696,13 +703,13 @@ export default function VaultPage() {
                         {copiedKey === "vault" ? "Copied ✓" : "Copy Address"}
                       </button>
                     </div>
-                    <code className="text-[11px] font-mono text-[var(--gold)] break-all block bg-[#090807] p-3 rounded-lg border border-[var(--border)] leading-relaxed">
+                    <code className="text-[11px] font-mono text-[var(--gold)] break-all block bg-[#faf7ef] p-3 rounded-lg border border-[var(--border)] leading-relaxed">
                       {session.vaultRef}
                     </code>
                   </div>
                   <div>
                     <div className="text-xs text-[var(--text-muted)] mb-2 font-mono">Session public key</div>
-                    <code className="text-[11px] font-mono text-[var(--text-dim)] break-all block bg-[#090807] p-3 rounded-lg border border-[var(--border-soft)]">
+                    <code className="text-[11px] font-mono text-[var(--text-dim)] break-all block bg-[#faf7ef] p-3 rounded-lg border border-[var(--border-soft)]">
                       {session.publicKey}
                     </code>
                   </div>
@@ -718,7 +725,7 @@ export default function VaultPage() {
                   <button
                     onClick={handleFreshVault}
                     disabled={generatingVault}
-                    className="w-full py-2.5 rounded-lg text-xs font-mono mt-1.5 border border-[var(--border)] hover:border-[var(--gold)] text-[var(--gold)] bg-[rgba(232,160,78,0.05)] hover:bg-[rgba(232,160,78,0.12)] transition-colors"
+                    className="w-full py-2.5 rounded-lg text-xs font-mono mt-1.5 border border-[var(--border)] hover:border-[var(--gold)] text-[var(--gold)] bg-[rgba(11,61,46,0.05)] hover:bg-[rgba(11,61,46,0.12)] transition-colors"
                   >
                     {generatingVault ? "Generating..." : "⚡ Switch to Fresh Demo Vault"}
                   </button>
@@ -732,7 +739,7 @@ export default function VaultPage() {
                         type="button"
                         onClick={handleFreshVault}
                         disabled={generatingVault || connecting}
-                        className="text-[var(--gold)] text-xs font-mono border border-[var(--gold)]/40 hover:border-[var(--gold)] px-2.5 py-1.5 rounded bg-[rgba(232,160,78,0.08)] hover:bg-[rgba(232,160,78,0.18)] transition-all font-medium"
+                        className="text-[var(--gold)] text-xs font-mono border border-[var(--gold)]/40 hover:border-[var(--gold)] px-2.5 py-1.5 rounded bg-[rgba(11,61,46,0.08)] hover:bg-[rgba(11,61,46,0.18)] transition-all font-medium"
                         title="Generate a unique isolated P2TR demo vault for testing"
                       >
                         {generatingVault ? "Generating..." : "⚡ Fresh Demo Vault"}
@@ -806,7 +813,7 @@ export default function VaultPage() {
                             {copiedKey === "challenge" ? "Copied ✓" : "Copy"}
                           </button>
                         </div>
-                        <code className="text-[11px] font-mono text-[var(--text)] break-all block bg-[#090807] p-3 rounded-lg border border-[var(--border-soft)]">
+                        <code className="text-[11px] font-mono text-[var(--text)] break-all block bg-[#faf7ef] p-3 rounded-lg border border-[var(--border-soft)]">
                           {ownershipChallenge.challenge}
                         </code>
                       </div>
@@ -843,14 +850,14 @@ export default function VaultPage() {
               <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-5">
                 <div className="metric-tile">
                   <div className="text-xs font-mono text-[var(--text-dim)]">Locked Collateral</div>
-                  <div className="font-display text-xl sm:text-2xl font-light text-[var(--gold)] mt-1.5">
+                  <div className="text-xl sm:text-2xl font-bold tracking-tight mt-1.5">
                     {position?.collateralSats.toLocaleString() ?? "0"}{" "}
                     <span className="text-xs font-mono text-[var(--text-muted)]">sats</span>
                   </div>
                 </div>
                 <div className="metric-tile">
                   <div className="text-xs font-mono text-[var(--text-dim)]">Debt Drawn</div>
-                  <div className="font-display text-xl sm:text-2xl font-light text-[var(--proof)] mt-1.5">
+                  <div className="text-xl sm:text-2xl font-bold tracking-tight mt-1.5">
                     {position?.debtUnits ?? 0}{" "}
                     <span className="text-xs font-mono text-[var(--text-muted)]">units</span>
                   </div>
@@ -872,7 +879,7 @@ export default function VaultPage() {
               </div>
 
               {/* Protocol Parameters Grid */}
-              <div className="grid grid-cols-2 gap-3 p-4 bg-[#090807] rounded-xl border border-[var(--border-soft)] mb-5">
+              <div className="grid grid-cols-2 gap-3 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)] mb-5">
                 <div>
                   <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Min Health Ratio</div>
                   <div className="text-xs font-mono font-medium text-[var(--proof)] mt-1">
@@ -933,9 +940,29 @@ export default function VaultPage() {
                     </button>
                   ))}
                 </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(availableUnits, amountUnits, 250)}
+                  step={10}
+                  value={Math.min(amountUnits, Math.max(availableUnits, amountUnits, 250))}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="gate-slider"
+                  aria-label="Draw amount slider in credit units"
+                />
+                <div className="gate-scale">
+                  <span>0</span>
+                  <span>Proof limit {availableUnits.toLocaleString()} units</span>
+                  <span>{Math.max(availableUnits, amountUnits, 250).toLocaleString()}</span>
+                </div>
+                <p className={`gate-msg${pastProof ? " bad" : ""}`} role="status">
+                  {pastProof
+                    ? `Refused by proof: ${(amountUnits * 10).toLocaleString()} sats is past the ${availableUnits.toLocaleString()}-unit limit.`
+                    : `${(amountUnits * 10).toLocaleString()} sats = ${amountUnits.toLocaleString()} units${healthAfterBps ? ` · health after draw ${formatHealth(healthAfterBps)}` : ""}`}
+                </p>
               </div>
 
-              <div className="space-y-2.5 sm:space-y-3 bg-[#090807] p-4 rounded-xl border border-[var(--border-soft)] flex flex-col justify-center">
+              <div className="space-y-2.5 sm:space-y-3 bg-[#faf7ef] p-4 rounded-xl border border-[var(--border-soft)] flex flex-col justify-center">
                 <div className="flex justify-between items-center text-xs font-mono gap-2">
                   <span className="text-[var(--text-muted)]">Attested Health:</span>
                   <strong className="text-[var(--proof)]">{formatHealth(proof?.healthBps)}</strong>
@@ -956,7 +983,7 @@ export default function VaultPage() {
             </div>
 
             {/* Advanced: operator-signed transaction for LIVE mode */}
-            <div className="mb-5 p-4 bg-[#090807] rounded-xl border border-[var(--border-soft)]">
+            <div className="mb-5 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)]">
               <div className="flex flex-wrap justify-between items-center mb-2 gap-2">
                 <span className="text-xs font-mono text-[var(--text-muted)]">
                   Advanced · Taurus-signed txHex {isLive && <strong className="text-[var(--danger)]">(required in LIVE)</strong>}
@@ -974,10 +1001,10 @@ export default function VaultPage() {
             <div className="space-y-3">
               <button
                 onClick={handleDraw}
-                disabled={busy || !session || !position || !amount || Number(amount) <= 0}
+                disabled={busy || !session || !position || !amount || Number(amount) <= 0 || pastProof}
                 className="btn-primary w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
               >
-                {busy ? "Authorizing..." : "Authorize Draw →"}
+                {busy ? "Authorizing..." : pastProof ? "Draw refused by proof" : `Authorize draw of ${(amountUnits * 10).toLocaleString()} sats →`}
               </button>
               {/* A disabled button with no reason is indistinguishable from a
                   broken one — the user clicks, nothing happens, and there is

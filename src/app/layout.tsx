@@ -1,16 +1,20 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Fraunces, JetBrains_Mono } from "next/font/google";
+import { Instrument_Sans, Playfair_Display, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+// Ramp Editorial identity: Playfair Display carries headlines, Instrument
+// Sans carries the interface, JetBrains Mono is reserved for proof data,
+// hashes and tabular figures. next/font self-hosts all three at build time.
+const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-ui",
   display: "swap",
 });
 
-const fraunces = Fraunces({
+const playfair = Playfair_Display({
   subsets: ["latin"],
-  variable: "--font-fraunces",
+  style: ["normal", "italic"],
+  variable: "--font-serif",
   display: "swap",
 });
 
@@ -45,9 +49,9 @@ export const metadata: Metadata = {
   // Without metadataBase Next warns and emits a relative path that most
   // crawlers and chat clients silently drop — which defeats the banner.
   metadataBase: new URL(SITE_URL),
-  title: "DrawBound: Native BTC credit that cannot outrun its proof",
+  title: "DrawBound: Credit with a hard limit, proven before it moves",
   description:
-    "Self-custodial native-BTC credit protocol. BTC collateral locked in TAURUS vaults, bounded by real-time HAT/RIP health proofs.",
+    "Self-custodial native-BTC credit on Tachi signet. Collateral locked in Taurus vaults; every draw is checked against a signed health proof before it settles. The proof decides. We just show the maths.",
   // Brand assets live in public/brand/. The banner is the Open Graph card —
   // 1200x630 is the canonical size every major chat app and crawler crops to.
   icons: {
@@ -61,29 +65,29 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "DrawBound",
     url: SITE_URL,
-    title: "DrawBound: Credit that cannot outrun its proof",
+    title: "DrawBound: Credit with a hard limit, proven before it moves",
     description:
-      "Self-custodial native-BTC credit protocol. BTC collateral locked in TAURUS vaults, bounded by real-time HAT/RIP health proofs.",
+      "Self-custodial native-BTC credit on Tachi signet. Collateral locked in Taurus vaults; every draw is checked against a signed health proof before it settles. The proof decides. We just show the maths.",
     images: [
       {
         url: OG_IMAGE_URL,
         secureUrl: OG_IMAGE_URL,
         width: 1200,
         height: 630,
-        alt: "DrawBound — credit that cannot outrun its proof. Native BTC credit protocol.",
+        alt: "DrawBound — credit with a hard limit, proven before it moves.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "DrawBound: Credit that cannot outrun its proof",
+    title: "DrawBound: Credit with a hard limit, proven before it moves",
     description:
-      "Self-custodial native-BTC credit protocol. BTC collateral locked in TAURUS vaults, bounded by real-time HAT/RIP health proofs.",
+      "Self-custodial native-BTC credit on Tachi signet. Collateral locked in Taurus vaults; every draw is checked against a signed health proof before it settles. The proof decides. We just show the maths.",
     images: [OG_IMAGE_URL],
   },
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "DrawBound",
   },
 };
@@ -99,9 +103,9 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  // One value, no media query: DrawBound ships a single dark palette, so the
-  // UA must never paint a light canvas (or light form controls) around it.
-  themeColor: "#0a0908",
+  // One value, no media query: DrawBound ships a single warm-stone palette,
+  // so the UA chrome matches the page instead of flashing dark or white.
+  themeColor: "#f4f1ea",
 };
 
 export default function RootLayout({
@@ -110,7 +114,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${fraunces.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={`${instrumentSans.variable} ${playfair.variable} ${jetbrainsMono.variable}`}>
       <body>{children}</body>
     </html>
   );

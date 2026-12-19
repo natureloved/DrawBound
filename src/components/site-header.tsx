@@ -27,7 +27,7 @@ const NAV_ITEMS = [
  * - `active` is derived from scroll position, so the highlighted item tracks
  *   the section you are actually reading.
  */
-export function MobileNav({ ctaHref = "/vault", ctaLabel = "Open Vault Terminal" }: { ctaHref?: string; ctaLabel?: string }) {
+export function MobileNav({ ctaHref = "/vault", ctaLabel = "Open vault" }: { ctaHref?: string; ctaLabel?: string }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<string>("");
   const reduced = useReducedMotion();
@@ -158,7 +158,7 @@ export function MobileNav({ ctaHref = "/vault", ctaLabel = "Open Vault Terminal"
             >
               <div className="mx-3 mt-3 rounded-2xl border border-[var(--border)] bg-[var(--bg-2)] shadow-2xl overflow-hidden">
                 <div className="flex items-center justify-between px-5 h-14 border-b border-[var(--border-soft)]">
-                  <span className="font-display text-base font-medium">Menu</span>
+                  <span className="text-base font-bold">Menu</span>
                   <button
                     type="button"
                     onClick={() => setOpen(false)}
@@ -184,7 +184,7 @@ export function MobileNav({ ctaHref = "/vault", ctaLabel = "Open Vault Terminal"
                         onClick={() => setOpen(false)}
                         className={`flex items-center justify-between px-4 py-4 rounded-xl text-[15px] transition-colors ${
                           active === item.href
-                            ? "text-[var(--gold)] bg-[rgba(232,160,78,0.08)]"
+                            ? "text-[var(--gold)] bg-[var(--good-bg)]"
                             : "text-[var(--text-muted)]"
                         }`}
                       >
@@ -224,13 +224,13 @@ export function SiteHeader() {
   return (
     <header
       className={`fixed top-0 left-0 right-0 z-50 nav-blur transition-[background-color,border-color] duration-300 pt-[env(safe-area-inset-top)] ${
-        scrolled ? "border-b border-[var(--border-soft)] bg-[rgba(10,9,8,0.85)]" : "border-b border-transparent"
+        scrolled ? "border-b border-[var(--border-soft)] bg-[rgba(244,241,234,0.88)]" : "border-b border-transparent"
       }`}
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4">
         <Link href="/" className="flex items-center gap-2.5 shrink-0">
           <LogoMark size={28} uid="Site" />
-          <span className="font-display text-lg font-medium tracking-tight">DrawBound</span>
+          <span className="text-lg font-bold tracking-tight">DrawBound</span>
         </Link>
 
         <div className="hidden md:flex items-center gap-7 text-sm text-[var(--text-muted)]">
@@ -254,7 +254,7 @@ export function SiteHeader() {
             GitHub
           </a>
           <Link href="/vault" className="btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold">
-            Vault
+            Open vault
           </Link>
           <MobileNav />
         </div>
