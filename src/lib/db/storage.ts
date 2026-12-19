@@ -458,9 +458,10 @@ export class StorageRepository implements StorageBackend {
   }
 
   async forgetProcessedDraw(fingerprint: string): Promise<void> {
-    await this.ensureLoaded();
-    delete this.memoryState.processedDraws[fingerprint];
-    await this.persist();
+    await this.mutate((state) => {
+      delete state.processedDraws[fingerprint];
+      return { value: undefined, changed: true };
+    });
   }
 
   // --- Proofs ---

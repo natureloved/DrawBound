@@ -510,7 +510,8 @@ import { POST as connectPost } from "@/app/api/wallet/connect/route";
 import { POST as drawPost } from "@/app/api/draw/route";
 import { clearSessions, SESSION_HEADER } from "@/lib/auth/sessions";
 import { clearRateLimits } from "@/lib/security/rate-limit";
-import { generateSessionKeypair } from "@/lib/wallet/canonical";
+import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
+import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { resetStore } from "@/lib/store";
 import { resetTachiAdapterCache } from "@/lib/tachi";
@@ -565,8 +566,14 @@ describe("pending draw reconciliation at the route", () => {
 
   async function connectAndPendingDraw() {
     const kp = generateSessionKeypair();
+    const possession = issuePossessionChallenge(VAULT, kp.publicKey);
     const connect = await connectPost(
-      jsonRequest("/api/wallet/connect", { vaultRef: VAULT, sessionPublicKey: kp.publicKey }),
+      jsonRequest("/api/wallet/connect", {
+        vaultRef: VAULT,
+        sessionPublicKey: kp.publicKey,
+        possessionNonce: possession.nonce,
+        possessionSignature: signCanonical(possession.challenge, kp.privateKey),
+      }),
     );
     const data = await connect.json();
     const token = data.sessionToken as string;

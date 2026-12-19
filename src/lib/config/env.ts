@@ -147,7 +147,6 @@ export function validatePolicy(source: NodeJS.ProcessEnv = process.env): void {
     );
   }
 
-  const hasOracle = Boolean(source.HAT_ORACLE_URL?.trim());
   const hasAllowlist = Boolean(source.PROOF_RELAY_PUBLIC_KEYS?.trim());
   if (!hasOracle && !hasAllowlist) {
     invalid(

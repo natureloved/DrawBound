@@ -416,7 +416,6 @@ export async function rememberProcessedDraw(fingerprint: string, receipt: Decisi
  */
 export async function forgetProcessedDraw(fingerprint: string): Promise<void> {
   await ensureLoaded();
-  processedDraws.delete(fingerprint);
   await db.forgetProcessedDraw(fingerprint);
 }
 

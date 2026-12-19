@@ -32,7 +32,8 @@ import {
   ownershipBoundToVault,
 } from "@/lib/auth/ownership";
 import { privateKeyToWif } from "@/lib/wallet/key-encoding";
-import { generateSessionKeypair } from "@/lib/wallet/canonical";
+import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
+import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { clearRateLimits } from "@/lib/security/rate-limit";
 import { POST as connectPost } from "@/app/api/wallet/connect/route";
 
@@ -264,6 +265,7 @@ describe("strict ownership is checked after binding, not after signature", () =>
     const issued = issueOwnershipChallenge(vaultRef);
     const signature = Bip322Signer.sign(operator.wif, operator.address, issued.challenge);
     const kp = generateSessionKeypair();
+    const possession = issuePossessionChallenge(vaultRef, kp.publicKey);
     const res = await connectPost(
       new Request("http://localhost/api/wallet/connect", {
         method: "POST",
@@ -271,6 +273,8 @@ describe("strict ownership is checked after binding, not after signature", () =>
         body: JSON.stringify({
           vaultRef,
           sessionPublicKey: kp.publicKey,
+          possessionNonce: possession.nonce,
+          possessionSignature: signCanonical(possession.challenge, kp.privateKey),
           ownershipNonce: issued.nonce,
           ownershipAddress: operator.address,
           ownershipPublicKey: operator.pubHex,
