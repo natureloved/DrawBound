@@ -16,3 +16,10 @@ allowBuilds:
 overrides:
   bitcoinjs-lib: 7.0.5
   axios: 1.22.0
+  # Transitive advisories surfaced by the blocking CI audit 2026-12-19:
+  # valibot ReDoS + flatten throw, source-map-js event-loop DoS,
+  # zod oversized-input memory exhaustion, semver range ReDoS.
+  valibot@<1.4.2: 1.4.2
+  source-map-js@<1.2.2: 1.2.2
+  zod@<4.6.6: 4.6.6
+  semver@<6.3.2: 6.3.2

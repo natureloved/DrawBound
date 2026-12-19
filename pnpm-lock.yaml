@@ -7,6 +7,10 @@ settings:
 overrides:
   bitcoinjs-lib: 7.0.5
   axios: 1.22.0
+  valibot@<1.4.2: 1.4.2
+  source-map-js@<1.2.2: 1.2.2
+  zod@<4.6.6: 4.6.6
+  semver@<6.3.2: 6.3.2
 
 importers:
 
@@ -43,8 +47,8 @@ importers:
         specifier: 19.1.1
         version: 19.1.1(react@19.1.1)
       zod:
-        specifier: 4.1.5
-        version: 4.1.5
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@tachibtc/taurus-wallet-aggregator':
         specifier: 0.4.5
@@ -1069,7 +1073,7 @@ packages:
   '@sats-connect/core@0.10.0':
     resolution: {integrity: sha512-a/YvGuAC+4og1Ownp3r0OFOHEdBV1xB8EWLFasURfMPSuU3LuFhxSv8rd6PSpqixhNY28fUWamjyjXYjxvGm7w==}
     peerDependencies:
-      valibot: 1.1.0
+      valibot: 1.4.2
 
   '@sats-connect/make-default-provider-config@0.0.10':
     resolution: {integrity: sha512-BBot3Ofa2J7OwXprgYPD4C8dppX4nnPxj4FXWq1H7fDsvwJmW4sAnfmnAIzwmyWZJOR2uZqtTkXAA08sVkoN5g==}
@@ -2761,8 +2765,8 @@ packages:
   scheduler@0.26.0:
     resolution: {integrity: sha512-NlHwttCI/l5gCPR3D1nNXtWABUmBwvZpEQiD4IXSbIDq8BzLIK/7Ir5gTFSGZDUu37K5cMNp0hFtzO38sC7gWA==}
 
-  semver@6.3.1:
-    resolution: {integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==}
+  semver@6.3.2:
+    resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
     hasBin: true
 
   semver@7.8.6:
@@ -2825,8 +2829,8 @@ packages:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
 
-  source-map-js@1.2.1:
-    resolution: {integrity: sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==}
+  source-map-js@1.2.2:
+    resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
 
   stable-hash@0.0.5:
@@ -3026,14 +3030,6 @@ packages:
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
 
-  valibot@1.1.0:
-    resolution: {integrity: sha512-Nk8lX30Qhu+9txPYTwM0cFlWLdPFsFr6LblzqIySfbZph9+BFsAHsNvHOymEviUepeIW6KFHzpX8TKhbptBXXw==}
-    peerDependencies:
-      typescript: '>=5'
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
   valibot@1.4.2:
     resolution: {integrity: sha512-gjdCvJ6d3RyHAneqxMYMW9QMCwYMb3jpOO0IyHZV1bnRHFBHrX3VkIILt5XYR0WhwHiH7Mty8ovuPZ/O3gamrg==}
     peerDependencies:
@@ -3170,10 +3166,10 @@ packages:
     resolution: {integrity: sha512-Q6/nZLe6jxuU80qb/4uJ4t5v2VEZ44lzQjPDhYJNztRQ4wyWc6VF3D3Kb/fAuPetZQnhS3hnajCf9CsWesghLQ==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
-      zod: ^3.25.0 || ^4.0.0
+      zod: 4.6.6
 
-  zod@4.1.5:
-    resolution: {integrity: sha512-rcUUZqlLJgBC33IT3PNMgsCq6TzLQEG/Ei/KTCU0PedSWRMAXoOUN+4t/0H+Q8bdnLPdqUYnvboJT0bn/229qg==}
+  zod@4.6.6:
+    resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
 snapshots:
 
@@ -3208,7 +3204,7 @@ snapshots:
       debug: 4.4.3(supports-color@7.2.0)
       gensync: 1.0.0-beta.2
       json5: 2.2.3
-      semver: 6.3.1
+      semver: 6.3.2
     transitivePeerDependencies:
       - supports-color
 
@@ -3226,7 +3222,7 @@ snapshots:
       '@babel/helper-validator-option': 7.29.7
       browserslist: 4.28.9
       lru-cache: 5.1.1
-      semver: 6.3.1
+      semver: 6.3.2
 
   '@babel/helper-globals@7.29.7': {}
 
@@ -3869,20 +3865,20 @@ snapshots:
 
   '@rtsao/scc@1.1.0': {}
 
-  '@sats-connect/core@0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.1.0(typescript@5.9.2))':
+  '@sats-connect/core@0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.4.2(typescript@5.9.2))':
     dependencies:
       axios: 1.22.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       bitcoin-address-validation: 3.0.0
       buffer: 6.0.3
       jsontokens: 4.0.1
-      valibot: 1.1.0(typescript@5.9.2)
+      valibot: 1.4.2(typescript@5.9.2)
     transitivePeerDependencies:
       - debug
       - supports-color
 
-  '@sats-connect/make-default-provider-config@0.0.10(@sats-connect/core@0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.1.0(typescript@5.9.2)))(typescript@5.9.2)':
+  '@sats-connect/make-default-provider-config@0.0.10(@sats-connect/core@0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.4.2(typescript@5.9.2)))(typescript@5.9.2)':
     dependencies:
-      '@sats-connect/core': 0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.1.0(typescript@5.9.2))
+      '@sats-connect/core': 0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.4.2(typescript@5.9.2))
       '@sats-connect/ui': 0.0.6
       bowser: 2.14.1
       typescript: 5.9.2
@@ -3929,7 +3925,7 @@ snapshots:
       jiti: 2.7.0
       lightningcss: 1.32.0
       magic-string: 0.30.21
-      source-map-js: 1.2.1
+      source-map-js: 1.2.2
       tailwindcss: 4.3.3
 
   '@tailwindcss/oxide-android-arm64@4.3.3':
@@ -4874,7 +4870,7 @@ snapshots:
       object.fromentries: 2.0.8
       object.groupby: 1.0.3
       object.values: 1.2.1
-      semver: 6.3.1
+      semver: 6.3.2
       string.prototype.trimend: 1.0.10
       tsconfig-paths: 3.15.0
     optionalDependencies:
@@ -4909,8 +4905,8 @@ snapshots:
       '@babel/parser': 7.29.8
       eslint: 9.39.5(jiti@2.7.0)(supports-color@7.2.0)
       hermes-parser: 0.25.1
-      zod: 4.1.5
-      zod-validation-error: 4.0.2(zod@4.1.5)
+      zod: 4.6.6
+      zod-validation-error: 4.0.2(zod@4.6.6)
     transitivePeerDependencies:
       - supports-color
 
@@ -4932,7 +4928,7 @@ snapshots:
       object.values: 1.2.1
       prop-types: 15.8.1
       resolve: 2.0.0-next.7
-      semver: 6.3.1
+      semver: 6.3.2
       string.prototype.matchall: 4.1.0
       string.prototype.repeat: 1.0.0
 
@@ -5510,7 +5506,7 @@ snapshots:
     dependencies:
       '@babel/parser': 7.29.8
       '@babel/types': 7.29.8
-      source-map-js: 1.2.1
+      source-map-js: 1.2.2
 
   make-dir@4.0.0:
     dependencies:
@@ -5601,7 +5597,7 @@ snapshots:
       array.prototype.flatmap: 1.3.3
       es-errors: 1.3.0
       object.entries: 1.1.9
-      semver: 6.3.1
+      semver: 6.3.2
 
   node-releases@2.0.55: {}
 
@@ -5706,19 +5702,19 @@ snapshots:
     dependencies:
       nanoid: 3.3.18
       picocolors: 1.1.1
-      source-map-js: 1.2.1
+      source-map-js: 1.2.2
 
   postcss@8.5.26:
     dependencies:
       nanoid: 3.3.18
       picocolors: 1.1.1
-      source-map-js: 1.2.1
+      source-map-js: 1.2.2
 
   postcss@8.5.28:
     dependencies:
       nanoid: 3.3.18
       picocolors: 1.1.1
-      source-map-js: 1.2.1
+      source-map-js: 1.2.2
 
   prelude-ls@1.2.1: {}
 
@@ -5833,10 +5829,10 @@ snapshots:
 
   sats-connect@4.2.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.2):
     dependencies:
-      '@sats-connect/core': 0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.1.0(typescript@5.9.2))
-      '@sats-connect/make-default-provider-config': 0.0.10(@sats-connect/core@0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.1.0(typescript@5.9.2)))(typescript@5.9.2)
+      '@sats-connect/core': 0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.4.2(typescript@5.9.2))
+      '@sats-connect/make-default-provider-config': 0.0.10(@sats-connect/core@0.10.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)(valibot@1.4.2(typescript@5.9.2)))(typescript@5.9.2)
       '@sats-connect/ui': 0.0.7
-      valibot: 1.1.0(typescript@5.9.2)
+      valibot: 1.4.2(typescript@5.9.2)
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -5844,7 +5840,7 @@ snapshots:
 
   scheduler@0.26.0: {}
 
-  semver@6.3.1: {}
+  semver@6.3.2: {}
 
   semver@7.8.6: {}
 
@@ -5944,7 +5940,7 @@ snapshots:
 
   signal-exit@4.1.0: {}
 
-  source-map-js@1.2.1: {}
+  source-map-js@1.2.2: {}
 
   stable-hash@0.0.5: {}
 
@@ -6198,10 +6194,6 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  valibot@1.1.0(typescript@5.9.2):
-    optionalDependencies:
-      typescript: 5.9.2
-
   valibot@1.4.2(typescript@5.9.2):
     optionalDependencies:
       typescript: 5.9.2
@@ -6359,8 +6351,8 @@ snapshots:
 
   yocto-queue@0.1.0: {}
 
-  zod-validation-error@4.0.2(zod@4.1.5):
+  zod-validation-error@4.0.2(zod@4.6.6):
     dependencies:
-      zod: 4.1.5
+      zod: 4.6.6
 
-  zod@4.1.5: {}
+  zod@4.6.6: {}

@@ -1402,3 +1402,15 @@ button, a, [role="button"] { -webkit-tap-highlight-color: rgba(11, 61, 46, 0.16)
   /* Vault topbar: logo + mode chip + refresh + back must fit 390px. */
   .vault-badge { display: none; }
 }
+
+/* Touch targets: every standalone control clears 44px (mobile audit gate). */
+input[type="range"] { min-height: 44px; }
+.vault-input { min-height: 44px; }
+.amount-input input { min-height: 44px; }
+header a, nav a, footer a {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
