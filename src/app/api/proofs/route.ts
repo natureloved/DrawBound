@@ -52,13 +52,26 @@ async function postHandler(request: Request) {
   if (body.proof) {
     proof = normalizeProof(body.proof);
   } else if (isLiveMode() || body.live === true) {
-    proof = await fetchLiveLoanHealthProof({
-      vaultRef: current.vaultRef,
-      positionId: current.id,
-      network: env.network(),
-      debtUnits: current.debtUnits,
-      collateralSats: current.collateralSats,
-    });
+    try {
+      proof = await fetchLiveLoanHealthProof({
+        vaultRef: current.vaultRef,
+        positionId: current.id,
+        network: env.network(),
+        debtUnits: current.debtUnits,
+        collateralSats: current.collateralSats,
+      });
+    } catch (error) {
+      // A configured oracle (or live chain read) that cannot attest is a
+      // denial with a reason, never a downgrade to a self-derived proof and
+      // never an unhandled 500.
+      return NextResponse.json(
+        {
+          error: "Loan-health attestation unavailable",
+          detail: error instanceof Error ? error.message : "health proof could not be derived",
+        },
+        { status: 503, headers: { "cache-control": "no-store" } },
+      );
+    }
   } else {
     const kind = kinds.includes(body.kind as (typeof kinds)[number]) ? (body.kind as (typeof kinds)[number]) : "healthy";
     proof = fixtureProof(kind, { positionId: current.id, collateralRef: current.vaultRef });
@@ -74,7 +87,7 @@ async function postHandler(request: Request) {
     // Never claim an oracle that is not configured: `source` is the proof's own
     // label, `basis` says what this server actually had available.
     source: proof.source ?? "unsigned",
-    basis: process.env.HAT_ORACLE_URL?.trim() ? "oracle-attestation" : isLiveMode() ? "live-chain-read" : "official-proof-fixture",
+    basis: env.hatOracleUrl() ? "oracle-attestation" : isLiveMode() ? "live-chain-read" : "official-proof-fixture",
     mode: isLiveMode() ? "LIVE" : "FIXTURE",
   });
 }

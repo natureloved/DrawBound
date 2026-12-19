@@ -69,6 +69,13 @@ const envSchema = z.object({
   // without it — see sessions.ts. A short value is a misconfiguration, not a
   // secret, so anything under 32 characters fails validation.
   SESSION_SECRET: z.union([z.string().min(32), z.literal("")]).default(""),
+  // External HAT/RIP oracle. The URL alone is not a trust anchor: the oracle
+  // is a signing service, so every attestation request must also carry the
+  // shared bearer token below, and the reference oracle refuses to start
+  // without it. Setting the URL without a token is a boot error in any mode
+  // (see validatePolicy), never a silent unauthenticated signing oracle.
+  HAT_ORACLE_URL: z.union([z.url(), z.literal("")]).default(""),
+  HAT_ORACLE_AUTH_TOKEN: z.union([z.string().min(32), z.literal("")]).default(""),
   // When true, connecting a P2TR vault address requires a valid BIP-322
   // ownership proof (fixture-style vault refs stay exempt).
   REQUIRE_OWNERSHIP_PROOF: z.enum(BOOL_STRINGS).default("false"),
@@ -117,6 +124,18 @@ function looksLikeP2trForNetwork(value: string, network: string): boolean {
 }
 
 export function validatePolicy(source: NodeJS.ProcessEnv = process.env): void {
+  const hasOracle = Boolean(source.HAT_ORACLE_URL?.trim());
+  // An oracle URL without its auth token would point the gate at an
+  // unauthenticated signing service. Refuse in every mode, fixture included:
+  // a rehearsal deployment is exactly where a copied config gets promoted.
+  if (hasOracle && (source.HAT_ORACLE_AUTH_TOKEN?.trim().length ?? 0) < 32) {
+    invalid(
+      "HAT_ORACLE_AUTH_TOKEN",
+      "HAT_ORACLE_URL is set but HAT_ORACLE_AUTH_TOKEN is missing or under 32 characters; " +
+        "the oracle is a signing service and must not be callable without the shared bearer token",
+    );
+  }
+
   const live = readBoolFrom(source, "LIVE_TACHI_ENABLED") || source.PROOF_MODE === "live";
   if (!live) return;
 
@@ -365,6 +384,20 @@ export const env = {
   },
   proofRelayPublicKeys(): string[] {
     return readList("PROOF_RELAY_PUBLIC_KEYS");
+  },
+  /** External oracle base URL without trailing slash, or undefined when unset. */
+  hatOracleUrl(): string | undefined {
+    const raw = process.env.HAT_ORACLE_URL?.trim();
+    return raw ? raw.replace(/\/+$/, "") : undefined;
+  },
+  /**
+   * Shared bearer token presented to the oracle on every attestation
+   * request. Required (32+ chars) whenever HAT_ORACLE_URL is set; the
+   * reference oracle holds the same value and rejects anything else.
+   */
+  oracleAuthToken(): string | undefined {
+    const raw = process.env.HAT_ORACLE_AUTH_TOKEN?.trim();
+    return raw ? raw : undefined;
   },
   adminToken(): string | undefined {
     const raw = process.env.ADMIN_TOKEN?.trim();

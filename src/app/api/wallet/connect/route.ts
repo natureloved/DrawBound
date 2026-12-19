@@ -5,9 +5,16 @@ import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { isLiveMode } from "@/lib/tachi";
 import { createSession } from "@/lib/auth/sessions";
-import { consumeOwnershipChallenge, isP2trAddress, ownershipBoundToVault, verifyOwnershipSignature } from "@/lib/auth/ownership";
-import { verifyPossessionProof } from "@/lib/auth/possession";
-import { TachiHttpClient } from "@/lib/tachi/http-client";
+import {
+  consumeOwnershipChallenge,
+  isP2trAddress,
+  normalizeOwnershipPublicKey,
+  ownershipAddressMatchesPublicKey,
+  ownershipBoundToVault,
+  verifyOwnershipSignature,
+  type OwnershipPublicKey,
+} from "@/lib/auth/ownership";
+import { verifyPossessionProof } from "@/lib/auth/possession";import { TachiHttpClient } from "@/lib/tachi/http-client";
 import { badRequest, forbidden, guardRateLimit, withStorageErrorHandling, hasAdminToken, readJsonBody, storageUnavailable } from "@/app/api/_lib/http";
 import { isHex } from "@/lib/wallet/canonical";
 import { canonicalVaultRef } from "@/lib/wallet/address";
@@ -74,10 +81,12 @@ async function postHandler(request: Request) {
   // user key, verified against the operator's key-path P2TR ownership address.
   let ownershipVerified = false;
   let ownershipAddress: string | undefined;
+  let ownershipPublicKey: OwnershipPublicKey | undefined;
   const ownershipNonce = typeof body.ownershipNonce === "string" ? body.ownershipNonce.trim() : "";
   const ownershipAddrRaw = typeof body.ownershipAddress === "string" ? body.ownershipAddress.trim() : "";
   const ownershipSig = typeof body.ownershipSignature === "string" ? body.ownershipSignature.trim() : "";
-  if (ownershipNonce || ownershipAddrRaw || ownershipSig) {
+  const ownershipPubRaw = typeof body.ownershipPublicKey === "string" ? body.ownershipPublicKey.trim() : "";
+  if (ownershipNonce || ownershipAddrRaw || ownershipSig || ownershipPubRaw) {
     if (!ownershipNonce || !ownershipAddrRaw || !ownershipSig) {
       return badRequest("Incomplete ownership proof: ownershipNonce, ownershipAddress and ownershipSignature are all required");
     }
@@ -91,14 +100,26 @@ async function postHandler(request: Request) {
     if (!verifyOwnershipSignature({ challengeMessage, ownershipAddress: ownershipAddrRaw, signatureBase64: ownershipSig })) {
       return badRequest("Ownership signature failed BIP-322 verification");
     }
+    if (ownershipPubRaw) {
+      // The daemon indexes vaults by user key hex, not by address, so the
+      // key is presented explicitly — and must derive the very address the
+      // signature proved control of, or it binds nothing.
+      const parsed = normalizeOwnershipPublicKey(ownershipPubRaw);
+      const addressNetwork = env.network() === "mainnet" ? "mainnet" : env.network() === "regtest" ? "regtest" : "testnet";
+      if (!parsed || !ownershipAddressMatchesPublicKey(ownershipAddrRaw, parsed, addressNetwork)) {
+        return badRequest("ownershipPublicKey must be the compressed or x-only public key deriving ownershipAddress");
+      }
+      ownershipPublicKey = parsed;
+    }
     ownershipVerified = true;
     ownershipAddress = canonicalVaultRef(ownershipAddrRaw);
   }
 
-  // Strict mode: a P2TR vault address must come with a valid ownership proof.
-  if (env.requireOwnershipProof() && isP2trAddress(vaultRef) && !ownershipVerified) {
-    return forbidden("REQUIRE_OWNERSHIP_PROOF is enabled: connect requires a valid BIP-322 ownership proof for this vault address");
-  }
+  // NOTE: the REQUIRE_OWNERSHIP_PROOF strict check deliberately does NOT run
+  // here. A valid signature proves control of some key, not of this vault;
+  // strict mode requires the signature to be BOUND to the vault, and binding
+  // needs the existing position record and the daemon lookup below. Checking
+  // signature-only here let any unrelated key satisfy strict mode.
 
   // Live mode enforces ALLOWED_VAULT_REFS; mirror the adapter gate so connect fails closed too.
   if (isLiveMode()) {
@@ -236,19 +257,33 @@ async function postHandler(request: Request) {
         ownershipBound = await ownershipBoundToVault({
           vaultRef,
           ownershipAddress,
+          ownershipPublicKey,
           envBindings: env.vaultOwnershipBindings(),
           pinnedAddress: current?.ownershipAddress,
-          daemonLookup: isLiveMode()
-            ? async (addr) => {
-                const client = new TachiHttpClient({ timeoutMs: env.liveRequestTimeoutMs() });
-                const list = await client.listVaults(addr);
-                return (list.vaults ?? []).map((v) => v.address);
-              }
-            : undefined,
+          daemonLookup:
+            isLiveMode() && ownershipPublicKey
+              ? async (userPublicKeyHex) => {
+                  const client = new TachiHttpClient({ timeoutMs: env.liveRequestTimeoutMs() });
+                  const list = await client.listVaults(userPublicKeyHex);
+                  return (list.vaults ?? [])
+                    .filter(
+                      (v) =>
+                        typeof v.user_key === "string" &&
+                        v.user_key.toLowerCase().endsWith(ownershipPublicKey.xOnlyHex),
+                    )
+                    .map((v) => v.address);
+                }
+              : undefined,
         });
       }
       if (ownershipVerified && !ownershipBound && !demo) {
         ownershipVerified = false;
+      }
+      if (env.requireOwnershipProof() && isP2trAddress(vaultRef) && !ownershipBound) {
+        return forbidden(
+          "REQUIRE_OWNERSHIP_PROOF is enabled: connect requires a BIP-322 ownership proof bound to this vault " +
+            "(VAULT_OWNERSHIP_BINDINGS, a pinned position record, or the daemon vault record via ownershipPublicKey)",
+        );
       }
       const requiresOwnershipToRestore =
         current &&
@@ -272,7 +307,7 @@ async function postHandler(request: Request) {
         positionId: position.id,
         publicKey: sessionPublicKey,
         ownershipVerified,
-        ownershipAddress,
+        ownershipAddress: ownershipBound ? ownershipAddress : undefined,
       });
       return NextResponse.json(
         {
@@ -284,7 +319,7 @@ async function postHandler(request: Request) {
           demo,
           ownershipVerified,
           proofSource: liveProof.source ?? "unsigned",
-          proofBasis: process.env.HAT_ORACLE_URL?.trim()
+          proofBasis: env.hatOracleUrl()
             ? "oracle-attestation"
             : liveReadOk
               ? "live-chain-read"
@@ -294,8 +329,7 @@ async function postHandler(request: Request) {
           sessionExpiresAt: new Date(session.expiresAt).toISOString(),
         },
         { headers: { "cache-control": "no-store" } },
-      );
-    });
+      );    });
   } catch (error) {
     if (error instanceof PositionCapacityError) {
       return NextResponse.json({ error: "Position capacity reached", detail: error.message }, { status: 503 });

@@ -141,6 +141,49 @@ export function deriveOwnershipAddress(
   return addresses[network];
 }
 
+export interface OwnershipPublicKey {
+  /** 33-byte compressed pubkey hex (02/03 prefix) — the daemon user identifier. */
+  compressedHex: string;
+  /** 32-byte x-only pubkey hex. */
+  xOnlyHex: string;
+}
+
+/**
+ * Normalize a presented ownership public key (compressed 33-byte or x-only
+ * 32-byte hex) or return null. The daemon indexes vaults by user KEY hex
+ * (`/tachi_listVaults?user=<pubkey>`), never by address: an ownership
+ * address is a tweaked output key, from which the internal user key cannot
+ * be recovered, so a binding lookup keyed by address can never match. The
+ * key must therefore be presented explicitly and proven to derive the
+ * ownership address (ownershipAddressMatchesPublicKey) before any lookup.
+ */
+export function normalizeOwnershipPublicKey(value: string): OwnershipPublicKey | null {
+  const clean = value.trim().toLowerCase().replace(/^0x/, "");
+  if (/^(02|03)[0-9a-f]{64}$/.test(clean)) {
+    return { compressedHex: clean, xOnlyHex: clean.slice(2) };
+  }
+  if (/^[0-9a-f]{64}$/.test(clean)) {
+    // Taproot tweak depends only on the x-only key, so the even-parity
+    // compressed form derives the same key-path address.
+    return { compressedHex: `02${clean}`, xOnlyHex: clean };
+  }
+  return null;
+}
+
+/** True when the public key derives exactly this key-path ownership address. */
+export function ownershipAddressMatchesPublicKey(
+  ownershipAddress: string,
+  publicKey: OwnershipPublicKey,
+  network: "mainnet" | "testnet" | "regtest" = "testnet",
+): boolean {
+  try {
+    const derived = deriveOwnershipAddress(Buffer.from(publicKey.compressedHex, "hex"), network);
+    return derived.toLowerCase() === ownershipAddress.trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Sign an ownership challenge with a private key (hex or WIF). Used by the
  * operator tooling; the server never sees the private key.
@@ -159,23 +202,30 @@ export function signOwnershipChallenge(input: {
  * (live mode only, via injected lookup) the daemon vault record listing
  * this vault under the ownership key. A bare BIP-322 signature from an
  * unrelated key is NOT a binding and returns false.
+ *
+ * The daemon lookup is keyed by the ownership PUBLIC KEY (compressed hex),
+ * because that is the identifier `/tachi_listVaults?user=` indexes. It used
+ * to receive the ownership address, which the daemon has never heard of, so
+ * the daemon binding silently never matched. Callers must only supply the
+ * lookup after proving the key derives the ownership address; without a
+ * presented key there is no daemon lookup at all.
  */
 export async function ownershipBoundToVault(input: {
   vaultRef: string;
   ownershipAddress: string;
+  ownershipPublicKey?: OwnershipPublicKey;
   envBindings?: Record<string, string>;
   pinnedAddress?: string;
-  daemonLookup?: (ownershipAddress: string) => Promise<string[]>;
+  daemonLookup?: (userPublicKeyHex: string) => Promise<string[]>;
 }): Promise<boolean> {
   const wanted = canonicalVaultRef(input.ownershipAddress);
   const envBound = input.envBindings?.[canonicalVaultRef(input.vaultRef)];
   if (envBound) return canonicalVaultRef(envBound) === wanted;
   if (input.pinnedAddress) return canonicalVaultRef(input.pinnedAddress) === wanted;
-  if (input.daemonLookup) {
+  if (input.daemonLookup && input.ownershipPublicKey) {
     try {
-      const vaults = await input.daemonLookup(input.ownershipAddress);
-      return vaults.some((v) => canonicalVaultRef(v) === canonicalVaultRef(input.vaultRef));
-    } catch {
+      const vaults = await input.daemonLookup(input.ownershipPublicKey.compressedHex);
+      return vaults.some((v) => canonicalVaultRef(v) === canonicalVaultRef(input.vaultRef));    } catch {
       return false;
     }
   }

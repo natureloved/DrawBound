@@ -12,6 +12,11 @@ export const dynamic = "force-dynamic";
  * Gives each judge / tester an isolated vault position with clean state
  * (0 debt, 0 draws, fresh 5,000 sats collateral) so multiple visitors never
  * collide on the shared demo vault.
+ *
+ * Failure contract: this route either returns a fresh vaultRef or an error
+ * status. Callers must surface the error; silently substituting the shared
+ * demo vault on failure puts the visitor on a position they did not choose
+ * (the vault page fallback is tracked for the frontend rebuild).
  */
 export async function GET(request: Request) {
   const limited = guardRateLimit(request);

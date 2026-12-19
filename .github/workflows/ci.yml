@@ -52,15 +52,47 @@ jobs:
       - name: Build
         run: pnpm build
 
+  dependency-audit:
+    name: Dependency audit (blocking)
+    runs-on: ubuntu-latest
+    # Blocking on purpose. Next 16.3.4 carried critical advisories fixed in
+    # 16.4.1 and bitcoinjs-lib 7.0.1 carried GHSA-8vv3-6qpc-gpw6; both sat
+    # unnoticed because nothing audited the tree. A moderate-or-higher
+    # advisory in prod or dev dependencies fails this job until the tree is
+    # patched or the override is updated. Dependabot (.github/dependabot.yml)
+    # proposes the updates; this job is the gate that stops a vulnerable
+    # tree from merging while a proposal sits unreviewed.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level=moderate
+
+      - name: Audit all dependencies
+        run: pnpm audit --audit-level=moderate
+
   mobile-audit:
     name: Mobile audit (real browser)
     runs-on: ubuntu-latest
     needs: verify
-    # Non-blocking for now: the audit still reports two known pre-existing
-    # failures (a 27px-tall vault input under the 44px touch minimum, and a
-    # tab-switcher expectation for a switcher the vault page never had). The
-    # job runs and reports them; flip this off once those are fixed.
-    continue-on-error: true
+    # Blocking. This job used to carry continue-on-error, which masked every
+    # failure it found. The false tab-switcher expectation is gone from
+    # scripts/mobile-audit.mjs; remaining failures (for example a vault
+    # input under the 44px touch minimum) are real and must be fixed in the
+    # frontend, not hidden here.
     env:
       LIVE_TACHI_ENABLED: "false"
       PROOF_MODE: fixture

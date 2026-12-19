@@ -32,13 +32,33 @@ export interface OracleProofRequest {
 const MAX_HEALTH_BPS = 65_000;
 
 /**
+ * A configured oracle that cannot attest is a denial, not a downgrade.
+ * Callers turn this into a DENY receipt (draw), a 503 (connect/proofs), or a
+ * frozen position — never into a server-derived self-attestation, which is
+ * exactly the trust the oracle was configured to remove.
+ */
+export class OracleUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OracleUnavailableError";
+  }
+}
+
+/**
  * Fetches the freshest loan-health attestation available, in strict preference order:
  *
  * 1. EXTERNAL ORACLE (source: "oracle") — when HAT_ORACLE_URL is configured, the
- *    remote HAT/RIP oracle is asked for a signed attestation. The response must
- *    carry verification:"VERIFIED" plus (in strict mode) a Schnorr signature from
- *    an allowlisted oracle key; verifyNormalizedProof enforces that downstream.
- * 2. SERVER-DERIVED FROM A LIVE READ (source: "derived") — real locked-VTXO state
+ *    remote HAT/RIP oracle is asked for a signed attestation, authenticated
+ *    with HAT_ORACLE_AUTH_TOKEN. The response must carry
+ *    verification:"VERIFIED" plus (in strict mode) a Schnorr signature from
+ *    an allowlisted oracle key; verifyNormalizedProof enforces that
+ *    downstream. ANY oracle failure — unreachable, non-200, malformed,
+ *    unbound — throws OracleUnavailableError. There is no fallback to
+ *    self-attestation once an oracle is configured: an attacker who can
+ *    merely block the oracle must not be able to downgrade the gate to
+ *    trusting this server's own arithmetic.
+ * 2. SERVER-DERIVED FROM A LIVE READ (source: "derived") — only when no
+ *    oracle is configured. Real locked-VTXO state
  *    is read from the Tachi daemon and the health ratio is computed against the
  *    position's actual debt. This is honest self-attestation: it reflects real
  *    chain state, but the computation is ours, not an independent oracle's.
@@ -50,13 +70,20 @@ export async function fetchLiveLoanHealthProof(
   request: OracleProofRequest,
 ): Promise<LoanHealthProof> {
   const network = request.network ?? env.network();
-  const oracleUrl = process.env.HAT_ORACLE_URL?.trim();
+  const oracleUrl = env.hatOracleUrl();
 
   if (oracleUrl) {
+    const token = env.oracleAuthToken();
+    if (!token || token.length < 32) {
+      throw new OracleUnavailableError(
+        "HAT_ORACLE_URL is configured without a valid HAT_ORACLE_AUTH_TOKEN; refusing to call an unauthenticated signing oracle",
+      );
+    }
+    let response: Response;
     try {
-      const response = await fetch(`${oracleUrl}/v1/attestations/health`, {
+      response = await fetch(`${oracleUrl}/v1/attestations/health`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           vaultRef: request.vaultRef,
           positionId: request.positionId,
@@ -65,34 +92,47 @@ export async function fetchLiveLoanHealthProof(
         }),
         signal: AbortSignal.timeout(5000),
       });
-
-      if (response.ok) {
-        const data = await response.json();
-        const proof = normalizeProof({ ...(data as object), source: "oracle" });
-        // A remote attestation that does not claim VERIFIED (or fails strict
-        // signature checks downstream) must not silently degrade to a derived
-        // proof with a better tag: surface it and let the gate decide.
-        //
-        // The response is also bound to what was ASKED: an oracle answering for a
-        // different vault, position or network is confused or malicious, and
-        // healthBps is bounded so one cannot simply assert perfect health.
-        if (
-          proof.positionId !== request.positionId ||
-          proof.collateralRef !== request.vaultRef ||
-          proof.network !== network ||
-          !Number.isFinite(proof.healthBps) ||
-          proof.healthBps < 0 ||
-          proof.healthBps > MAX_HEALTH_BPS ||
-          Number.isNaN(new Date(proof.expiresAt).getTime())
-        ) {
-          throw new Error("Oracle attestation is not bound to the requested position/network, or is out of range");
-        }
-        return proof;
-      }
-      console.warn(`[oracle] Remote oracle returned ${response.status}; falling back to Tachi node reading`);
     } catch (err) {
-      console.warn("[oracle] Remote oracle request failed, falling back to Tachi node reading:", err);
+      throw new OracleUnavailableError(
+        `Configured oracle is unreachable (${err instanceof Error ? err.message : "request failed"}); refusing to self-attest health`,
+      );
     }
+    if (!response.ok) {
+      throw new OracleUnavailableError(
+        `Configured oracle refused attestation with HTTP ${response.status}; refusing to self-attest health`,
+      );
+    }
+    const data: unknown = await response.json().catch(() => null);
+    if (typeof data !== "object" || data === null) {
+      throw new OracleUnavailableError("Configured oracle returned a malformed attestation; refusing to self-attest health");
+    }
+    let proof: LoanHealthProof;
+    try {
+      proof = normalizeProof({ ...(data as object), source: "oracle" });
+    } catch {
+      throw new OracleUnavailableError("Configured oracle returned an incomplete attestation; refusing to self-attest health");
+    }
+    // The response is bound to what was ASKED: an oracle answering for a
+    // different vault, position or network is confused or malicious, and
+    // healthBps is bounded so one cannot simply assert perfect health. A
+    // signed attestation must also actually carry its signature and key.
+    if (
+      proof.positionId !== request.positionId ||
+      proof.collateralRef !== request.vaultRef ||
+      proof.network !== network ||
+      proof.verification !== "VERIFIED" ||
+      !proof.signature ||
+      !proof.oraclePubkey ||
+      !Number.isFinite(proof.healthBps) ||
+      proof.healthBps < 0 ||
+      proof.healthBps > MAX_HEALTH_BPS ||
+      Number.isNaN(new Date(proof.expiresAt).getTime())
+    ) {
+      throw new OracleUnavailableError(
+        "Oracle attestation is not bound to the requested position/network, is unsigned, or is out of range; refusing to self-attest health",
+      );
+    }
+    return proof;
   }
 
   try {

@@ -23,7 +23,8 @@ Verify everything:
 ```bash
 corepack pnpm typecheck    # tsc --noEmit
 corepack pnpm lint         # eslint (flat config)
-corepack pnpm test         # 225 unit + integration tests
+corepack pnpm test         # unit + integration tests (vitest)
+corepack pnpm audit:deps   # blocking dependency audit, prod tree (CI runs prod + full)
 corepack pnpm build        # production build
 corepack pnpm smoke        # HTTP end-to-end run against SMOKE_BASE (default http://127.0.0.1:3107)
 ```
@@ -48,9 +49,9 @@ Connecting can prove control of the vault's user key:
 
 1. Request a single-use challenge: `POST /api/wallet/challenge {vaultRef}` (or the **Request Challenge** button in the terminal).
 2. Sign it with the vault user key (BIP-322 simple signature) and note the key's key-path P2TR **ownership address**.
-3. Connect with `ownershipNonce`, `ownershipAddress`, `ownershipSignature`. The server consumes the challenge (single-use; wrong-ref attempts don't burn it) and verifies strictly — no loose BIP-137.
+3. Connect with `ownershipNonce`, `ownershipAddress`, `ownershipSignature`, and `ownershipPublicKey` (compressed or x-only hex of the same key). The server consumes the challenge (single-use; wrong-ref attempts don't burn it), verifies strictly — no loose BIP-137 — and proves the public key derives the ownership address. The key is required for the daemon binding lookup because the daemon indexes vaults by user key hex (`/tachi_listVaults?user=<pubkey>`), never by address.
 
-Sessions then carry `ownershipVerified: true`. With `REQUIRE_OWNERSHIP_PROOF=true`, connecting a P2TR vault address without a valid proof is refused. Deriving both the vault address and the ownership address from the same user key (see operator tooling) makes the binding by construction.
+Sessions carry `ownershipVerified: true` only when the proof is **bound** to the vault by `VAULT_OWNERSHIP_BINDINGS`, a pinned position record, or (live mode) the daemon vault record naming that key as `user_key`. With `REQUIRE_OWNERSHIP_PROOF=true`, connecting a P2TR vault address without a bound proof is refused — a valid signature from an unrelated key does not satisfy strict mode.
 
 ## Operator tooling
 
@@ -70,11 +71,11 @@ corepack pnpm live:build -- <fundingTxid> <amountSats>   # build/verify a signed
 aggregator never exposes private keys — `export-key` is the bridge. Confirm its
 `ownershipAddress` matches the one `derive` printed before connecting.
 
-Reference oracle for strict proof mode (holds the signing key; DrawBound only ever sees the public key):
+Reference oracle for strict proof mode (holds the signing key; DrawBound only ever sees the public key). It is an authenticated signing service: loopback-bound by default (`HAT_ORACLE_HOST`), bearer-token required on every attestation, and it signs only collateral it verified from a daemon locked-VTXO read on the expected chain — caller-supplied or modeled collateral is refused, and a failed read is a refusal, not a fallback. Once `HAT_ORACLE_URL` is configured, an oracle failure denies the gate; DrawBound never downgrades to self-attestation.
 
 ```bash
-ORACLE_PRIVATE_KEY=$(openssl rand -hex 32) pnpm oracle
-# then: HAT_ORACLE_URL=http://127.0.0.1:3109 PROOF_RELAY_PUBLIC_KEYS=<oraclePubkey> corepack pnpm dev
+ORACLE_PRIVATE_KEY=$(openssl rand -hex 32) HAT_ORACLE_AUTH_TOKEN=$(openssl rand -hex 32) pnpm oracle
+# then, with the SAME token: HAT_ORACLE_URL=http://127.0.0.1:3109 HAT_ORACLE_AUTH_TOKEN=<token> PROOF_RELAY_PUBLIC_KEYS=<oraclePubkey> corepack pnpm dev
 ```
 
 ## Modes

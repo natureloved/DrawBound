@@ -261,9 +261,14 @@ async function signOwnership(vaultRef: string): Promise<void> {
   }
 
   const signature = Signer.sign(wif, ownershipAddress, challenge.challenge);
+  // The daemon indexes vaults by user key hex, not by address, so the
+  // connect body carries the compressed pubkey for the binding lookup. The
+  // server proves it derives ownershipAddress before trusting it.
+  const ownershipPublicKey = Buffer.from(pub).toString("hex");
   console.log(JSON.stringify({
     vaultRef,
     ownershipAddress,
+    ownershipPublicKey,
     challenge: challenge.challenge,
     nonce: challenge.nonce,
     signature,
@@ -274,9 +279,10 @@ async function signOwnership(vaultRef: string): Promise<void> {
       possessionSignature: "<session-key signature over the possession challenge>",
       ownershipNonce: challenge.nonce,
       ownershipAddress,
+      ownershipPublicKey,
       ownershipSignature: signature,
     },
-    hint: "Paste ownershipNonce/ownershipAddress/ownershipSignature into the Vault Terminal connect panel (or include them in POST /api/wallet/connect).",
+    hint: "Paste ownershipNonce/ownershipAddress/ownershipPublicKey/ownershipSignature into the Vault Terminal connect panel (or include them in POST /api/wallet/connect).",
   }, null, 2));
 }
 

@@ -1,0 +1,38 @@
+# Dependabot version updates. Security updates are a separate repository
+# setting (Settings > Code security > Dependabot security updates) and must
+# be enabled there; this file only schedules routine version proposals.
+# The blocking dependency-audit CI job fails on moderate-or-higher
+# advisories, so a proposal that fixes one should be merged promptly.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    groups:
+      # Framework and its lint config move together.
+      next:
+        patterns:
+          - next
+          - eslint-config-next
+      # Bitcoin signing stack: review with the ownership suite green.
+      # bitcoinjs-lib is pinned by pnpm-workspace.yaml overrides; a proposal
+      # here must update the override and package.json together.
+      bitcoin:
+        patterns:
+          - bitcoinjs-lib
+          - bip322-js
+          - "@noble/*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+      - ci

@@ -4,7 +4,7 @@ DrawBound ships as a single-instance Next.js application (standalone output) wit
 
 ## Requirements
 
-- Node.js 22+ (developed on 24; WebCrypto and `fetch` are used at runtime)
+- Node.js 20.9+ (developed on 24; `engines` in package.json; WebCrypto and `fetch` are used at runtime)
 - pnpm via corepack (`corepack enable`)
 - Outbound HTTPS to the Tachi daemon (`rpc-signet.tachibtc.com` by default) for live reads
 
@@ -30,9 +30,10 @@ Every variable is validated at boot (`src/lib/config/env.ts`); a malformed value
 | `LIVE_CONFIRM_TIMEOUT_MS` | `45000` | how long a broadcast is waited on before it is reported pending (tx hash journaled) |
 | `LIVE_POLL_INTERVAL_MS` | `1500` | commit-poll cadence |
 | `LIVE_MAX_FEE_SATS` | `5000` | a transaction whose decoded fee exceeds this is refused before broadcast |
-| `HAT_ORACLE_URL` | — | external signed-attestation oracle (reference impl: `pnpm oracle`) |
+| `HAT_ORACLE_URL` | — | external signed-attestation oracle (reference impl: `pnpm oracle`, loopback-bound by default); once set, oracle failure denies the gate, never downgrades to self-attestation |
+| `HAT_ORACLE_AUTH_TOKEN` | — | shared bearer token for oracle requests; required (32+ chars) whenever `HAT_ORACLE_URL` is set, same value in the oracle process |
 | `PROOF_RELAY_PUBLIC_KEYS` | — | x-only hex, comma-separated; non-empty = STRICT signed-proof mode (enforced on connect refresh AND every draw) |
-| `REQUIRE_OWNERSHIP_PROOF` | `false` | refuse connecting P2TR vaults without a valid BIP-322 ownership proof |
+| `REQUIRE_OWNERSHIP_PROOF` | `false` | refuse connecting P2TR vaults without a BIP-322 ownership proof bound to the vault (env binding, pinned record, or daemon record via `ownershipPublicKey`) |
 | `MIN_HEALTH_BPS` | `12500` | covenant minimum (125%) |
 | `CREDIT_UNIT_SATS` | `10` | collateral sats per credit unit |
 | `LENDER_XONLY_PUBKEY` | — | lender/treasury x-only key that must receive live REPAY principal; unset means live repayment fails closed (repay-to-self cannot extinguish debt) |
@@ -61,7 +62,26 @@ The image uses the Next.js standalone output and runs as a non-root user. `DATA_
 
 ## CI
 
-`.github/workflows/ci.yml` runs typecheck, lint, tests, and a production build on every push/PR. The suite is hermetic: tests isolate `DATA_DIR` into temp directories and never touch the network (route tests drive handlers directly with a stubbed reader; the fixture adapter is the default).
+`.github/workflows/ci.yml` runs on every push to `main`/`production-readiness` and every PR, with four blocking jobs:
+
+- `verify` — typecheck, lint, tests, production build. The suite is hermetic: tests isolate `DATA_DIR` into temp directories and never touch the network (route tests drive handlers directly with a stubbed reader; the fixture adapter is the default).
+- `dependency-audit` — `pnpm audit --prod --audit-level=moderate` and the full-tree audit. A moderate-or-higher advisory fails the job. This gate exists because Next 16.3.4 (critical advisories fixed in 16.4.1) and bitcoinjs-lib 7.0.1 (GHSA-8vv3-6qpc-gpw6) sat in the tree unnoticed.
+- `mobile-audit` — real-browser mobile checks against a production server. Blocking; it previously carried `continue-on-error`, which masked every failure it found.
+- `docker` — the image builds.
+
+`.github/dependabot.yml` schedules weekly npm and GitHub Actions version-update PRs. Dependabot **security** updates are a separate repository setting and must be enabled by a repo admin (below).
+
+### Branch protection (repo admin action, not in code)
+
+CI only gates merges if `main` requires it. A repo admin must set, in GitHub **Settings → Branches → Branch protection rules** (or **Settings → Rules → Rulesets**) for `main`:
+
+- Require a pull request before merging (at least 1 approval; dismiss stale approvals on new pushes).
+- Require status checks to pass before merging, with these required checks: `Typecheck, lint, test, build`, `Dependency audit (blocking)`, `Mobile audit (real browser)`, `Docker image builds`. Require branches to be up to date before merging.
+- Require conversation resolution before merging.
+- Block force pushes and deletions.
+- Do not allow bypassing the above for administrators, or limit bypass to named maintainers with a recorded reason.
+
+And in **Settings → Code security and analysis**: enable Dependabot alerts, Dependabot security updates, and secret scanning with push protection. None of this can be set from the repo contents; until an admin applies it, `main` is unprotected and a red CI run does not stop a merge.
 
 ## Storage backends & single-instance constraint
 
@@ -100,9 +120,8 @@ Before exposing DrawBound publicly:
 
 0. **Session secret**: set a unique `SESSION_SECRET` (min 32 chars, `openssl rand -hex 32`) per deployment. Without it, production refuses every session operation (sign/verify throws) rather than signing tokens with a fallback constant — the site builds and serves public pages, but no vault can connect. Never derive it from `ADMIN_TOKEN`, and rotate it independently.
 1. **Storage**: keep `DB_BACKEND=sqlite` on a mounted volume (the Docker/Fly default); add backups for the store (receipts are the audit trail). A corrupt store fails closed and `/api/health` returns 503 until it is repaired or restored; never delete it to get a clean boot over real debt. Postgres is the next step beyond single-node file storage (reimplement `StorageBackend` once).
-2. **Ownership proofs**: enable `REQUIRE_OWNERSHIP_PROOF=true` so every connected P2TR vault comes with a BIP-322 proof of key control. For a fully trustless binding, derive the vault address and ownership address from the same key via `scripts/operator-live.mts derive`.
-3. **Strict proofs**: run the reference oracle (`ORACLE_PRIVATE_KEY=... pnpm oracle`), point `HAT_ORACLE_URL` at it, put its x-only key in `PROOF_RELAY_PUBLIC_KEYS`, and rotate that key on a schedule. Draws then verify signed attestations instead of trusting server self-computation.
-4. **CSP**: move from `'unsafe-inline'` scripts to nonce-based CSP via middleware; self-host fonts with `next/font` to drop the Google origins.
+2. **Ownership proofs**: enable `REQUIRE_OWNERSHIP_PROOF=true` so every connected P2TR vault comes with a BIP-322 proof bound to that vault. Configure the binding (`VAULT_OWNERSHIP_BINDINGS`, or live mode with `ownershipPublicKey` in the connect body for the daemon record); a signature from an unrelated key is refused. Derive the vault address and ownership address from the same key via `scripts/operator-live.mts derive`.
+3. **Strict proofs**: run the reference oracle (`ORACLE_PRIVATE_KEY=... HAT_ORACLE_AUTH_TOKEN=... pnpm oracle`, loopback-bound), point `HAT_ORACLE_URL` at it with the same `HAT_ORACLE_AUTH_TOKEN`, put its x-only key in `PROOF_RELAY_PUBLIC_KEYS`, and rotate both secrets on a schedule. Draws then verify signed attestations instead of trusting server self-computation, and an oracle outage denies draws instead of downgrading them.4. **CSP**: move from `'unsafe-inline'` scripts to nonce-based CSP via middleware; self-host fonts with `next/font` to drop the Google origins.
 5. **TLS/edge**: terminate TLS at a reverse proxy; HSTS is already sent. Put an edge rate limiter in front for multi-region traffic. If the proxy rewrites `X-Forwarded-For`, set `TRUSTED_PROXY_HOPS` to its hop count — otherwise the header is ignored and anonymous clients share one bucket (session holders still get per-session buckets).
 6. **Observability**: structured logging sink, error tracking, and uptime alerts on `/api/health`; alert on `killSwitch` state changes.
 7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight; the recording table has never been filled with an executed write and should stay that way until an operator does it deliberately.

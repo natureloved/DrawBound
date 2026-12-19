@@ -48,17 +48,25 @@ describe("P0-2 ownership must be bound to the vault", () => {
     ).resolves.toBe(true);
   });
   it("daemon vault record binds, daemon failure fails closed", async () => {
+    // The daemon indexes vaults by user key hex, so the lookup requires the
+    // presented ownership public key and receives its compressed form.
+    const ownershipPublicKey = { compressedHex: `02${"ab".repeat(32)}`, xOnlyHex: "ab".repeat(32) };
     await expect(
       ownershipBoundToVault({
         vaultRef: base.vaultRef,
         ownershipAddress: "tb1powner",
-        daemonLookup: async () => [base.vaultRef],
+        ownershipPublicKey,
+        daemonLookup: async (userPublicKeyHex) => {
+          expect(userPublicKeyHex).toBe(ownershipPublicKey.compressedHex);
+          return [base.vaultRef];
+        },
       }),
     ).resolves.toBe(true);
     await expect(
       ownershipBoundToVault({
         vaultRef: base.vaultRef,
         ownershipAddress: "tb1powner",
+        ownershipPublicKey,
         daemonLookup: async () => {
           throw new Error("down");
         },

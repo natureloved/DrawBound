@@ -3,11 +3,16 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 
-# Pin bitcoinjs-lib to 7.0.1 for every consumer. 7.0.5 changed Psbt
-# behaviour (extractTransaction now requires UTXO input items via checkFees)
-# and breaks bip322-js's BIP-322 signing, which the ownership tests cover.
-# The x-only-key draw fix (src/lib/tachi/draw-outputs.mts) only needs the
-# payments.p2tr API, which is identical in 7.0.1. Revisit the pin only with
-# the ownership suite green on the newer version.
+# Force every consumer onto patched releases.
+# bitcoinjs-lib 7.0.1 is in the affected range for GHSA-8vv3-6qpc-gpw6
+# (CVE-2026-107846, merkle node duplication) plus the later PSBT fee,
+# parsing denial-of-service, and compact-target advisories fixed by 7.0.5.
+# The earlier 7.0.1 pin existed because 7.0.5 Psbt behaviour broke
+# bip322-js 4.0.0 signing; bip322-js 4.0.1 fixes that and the ownership
+# suite is green on 7.0.5. Do not downgrade the pin to silence a test
+# failure without recording the advisory exposure in docs/security-review.md.
+# axios 1.12.0 (transitive via @sats-connect/core) is in the affected range
+# for GHSA-v49q-r8gq-mv24 (CVE-2026-151512), fixed in 1.21.0.
 overrides:
-  bitcoinjs-lib: 7.0.1
+  bitcoinjs-lib: 7.0.5
+  axios: 1.22.0

@@ -110,21 +110,25 @@ export function configReadiness(): ReadinessReport {
     }),
   );
 
-  const hasOracle = Boolean(process.env.HAT_ORACLE_URL?.trim());
+  const hasOracle = Boolean(env.hatOracleUrl());
+  const oracleAuthed = (env.oracleAuthToken()?.length ?? 0) >= 32;
   const hasKeys = env.proofRelayPublicKeys().length > 0;
   checks.push(
     check({
       id: "proof-anchor",
       label: "Health proof anchor",
-      ok: hasOracle || hasKeys,
-      detail: hasOracle && hasKeys
-        ? "oracle configured and strict signed proofs required"
-        : hasOracle
-          ? "HAT_ORACLE_URL configured"
-          : hasKeys
-            ? "PROOF_RELAY_PUBLIC_KEYS require a signed attestation"
-            : "health would be self-attested by this server",
-      fix: "set HAT_ORACLE_URL and/or PROOF_RELAY_PUBLIC_KEYS",
+      ok: (hasOracle && oracleAuthed) || hasKeys,
+      detail:
+        hasOracle && !oracleAuthed
+          ? "HAT_ORACLE_URL set without HAT_ORACLE_AUTH_TOKEN: the oracle is a signing service and must be authenticated"
+          : hasOracle && hasKeys
+            ? "authenticated oracle configured and strict signed proofs required"
+            : hasOracle
+              ? "authenticated HAT_ORACLE_URL configured"
+              : hasKeys
+                ? "PROOF_RELAY_PUBLIC_KEYS require a signed attestation"
+                : "health would be self-attested by this server",
+      fix: "set HAT_ORACLE_URL with HAT_ORACLE_AUTH_TOKEN, and/or PROOF_RELAY_PUBLIC_KEYS",
       // Not blocking: a live process that lacks an anchor cannot boot at all
       // (validatePolicy refuses it), so this is reported for the record.
       blocking: false,

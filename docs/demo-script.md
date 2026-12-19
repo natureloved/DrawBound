@@ -2,9 +2,16 @@
 
 Fixture mode on signet. Start `corepack pnpm dev` and open the Vault Terminal (`/vault`).
 
-1. **Connect** — click **Use Demo Vault** (or paste any P2TR ref) then **Connect Vault**. The browser generates an ephemeral Schnorr keypair; the server reads the vault's real locked VTXOs from the signet daemon, creates or restores the position, and returns a session token. Note the connected vault, session public key, and the derived health attestation (650% at zero debt).
-2. **Draw** — leave the amount at 100 and **Authorize Draw**. The browser signs the canonical message and the gate allows it. Point to the green `ALLOW` receipt: proof digest, prior/resulting state, and the SatVM transition reference.
-3. **Drive health down (the wow moment)** — keep drawing. Each draw raises debt, so the re-derived attestation reports a lower health ratio (500% → 250% → 166% → …). Around debt 480 the health falls below the 125% covenant minimum and the exact same 100-unit request now emits a red `DENY — Loan health is below covenant threshold`, freezing the position. Credit could not outrun its proof.
+The numbers below assume the fixture defaults: 5,000 sats modeled collateral,
+`CREDIT_UNIT_SATS=10` (500-unit credit limit), `MIN_HEALTH_BPS=12500` (125%),
+and `MAX_DRAWS_PER_POSITION=3`. The sequence is designed to hit the health
+covenant inside the draw cap: three 100-unit draws only reach debt 300
+(166% health) and the fourth is refused by the draw cap, not by health, so
+do not demo it that way.
+
+1. **Connect** — click **Fresh Vault** for an isolated per-visitor position (or **Use Demo Vault**, also per-visitor in fixture mode), then **Connect Vault**. The browser generates an ephemeral Schnorr keypair; the server best-effort reads the vault's locked VTXOs from the signet daemon and, in fixture mode, falls back to the 5,000-sat modeled collateral when the vault holds none. It creates or restores the position and returns a session token. Note the connected vault, session public key, and the derived health attestation (650% cap at zero debt). If Fresh Vault fails, say so and retry; never silently substitute the shared demo vault.
+2. **Draw** — leave the amount at 100 and **Authorize Draw**. The browser signs the canonical message and the gate allows it. Point to the green `ALLOW` receipt: proof digest, prior/resulting state, and the SatVM transition reference. Debt is 100, health 500%.
+3. **Drive health under the covenant (the wow moment)** — draw **301** more. Debt is now 401 of the 500-unit limit, inside the draw cap (2 of 3 draws used), and the re-derived attestation reports health of about 124.7% — below the 125% covenant minimum. Now request a small draw, **50**: it fits the credit limit (451 of 500) and the draw cap, so the only thing that can refuse it is health, and it does — red `DENY — Loan health is below covenant threshold`, position frozen. Credit could not outrun its proof.
 4. **Show replay safety** — the draw buttons sign a fresh nonce each time; a captured request replayed after the nonce advanced returns `409` (stale), and an exact in-flight duplicate returns the original receipt flagged idempotent.
 5. **Repay all** — click **Repay All** to show repayment remains available while frozen; the position returns to `REPAID` / `AVAILABLE` at zero debt.
 6. **Unlock** — click **Request Unlock** at zero debt to reach `EXITED` and the available recovery status.
