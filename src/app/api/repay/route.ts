@@ -2,11 +2,19 @@ import { NextResponse } from "next/server";
 import { assertPositionInvariants } from "@/lib/domain/invariants";
 import { createReceipt, createReceiptId } from "@/lib/receipts/create";
 import { isLiveMode } from "@/lib/tachi";
-import { submitLiveTransition } from "@/app/api/_lib/transition";
+import {
+  isPendingReceipt,
+  pendingTransitionRef,
+  pendingTxHashFromReceipt,
+  reconcilePendingReceipt,
+  submitLiveTransition,
+} from "@/app/api/_lib/transition";
+import { canTransition } from "@/lib/domain/state-machine";
+import type { CreditPosition } from "@/lib/domain/types";
 import { deriveHealthProof } from "@/lib/proofs/derive";
 import { authenticateAction } from "@/lib/auth/action-auth";
 import { badRequest, guardRateLimit, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
-import { addReceipt, commitTransition, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
+import { addReceipt, commitTransition, forgetProcessedDraw, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +35,84 @@ export async function POST(request: Request) {
   // lock like every transition.
   const fingerprint = transitionFingerprint(before.id, "REPAY", amount, nonce, session.publicKey);
 
+  const applyRepay = (current: CreditPosition, repayable: number): CreditPosition => {
+    const debtUnits = current.debtUnits - repayable;
+    const next: CreditPosition = {
+      ...current,
+      debtUnits,
+      state: debtUnits === 0 ? "REPAID" : current.state,
+      exitStatus: debtUnits === 0 ? "AVAILABLE" : current.exitStatus,
+      nonce: current.nonce + 1,
+    };
+    next.latestProof = deriveHealthProof(next);
+    return next;
+  };
+
   return withPositionLock(before.id, async () => {
   const previousReceipt = await getProcessedDraw(fingerprint);
-  if (previousReceipt) {
+  if (previousReceipt && isPendingReceipt(previousReceipt)) {
+    // Ambiguous broadcast journal: reconcile by hash, never re-broadcast,
+    // never block forever. See draw route for the full contract.
+    const atJournal = (await getPosition(before.id)) ?? before;
+    const pendingTxHash = pendingTxHashFromReceipt(previousReceipt);
+    if (atJournal.nonce !== nonce) {
+      return NextResponse.json({
+        decision: "DENY",
+        reason: "A previous ambiguous repay broadcast is journaled and the position has since moved; reconcile manually before retrying",
+        receipt: previousReceipt,
+        position: atJournal,
+        pendingTxHash,
+        reconcile: true,
+        idempotent: true,
+      });
+    }
+    const reconciliation = await reconcilePendingReceipt(previousReceipt);
+    if (reconciliation.status === "pending") {
+      return NextResponse.json({
+        decision: "DENY",
+        reason: previousReceipt.reason,
+        receipt: previousReceipt,
+        position: atJournal,
+        pendingTxHash,
+        reconcile: true,
+        idempotent: true,
+      });
+    }
+    if (reconciliation.status === "failed") {
+      await forgetProcessedDraw(fingerprint);
+    } else {
+      const repayable = Math.min(amount, atJournal.debtUnits);
+      const next = applyRepay(atJournal, repayable);
+      try {
+        assertPositionInvariants(next);
+      } catch (error) {
+        return NextResponse.json({
+          decision: "DENY",
+          reason: `Reconciled repay committed on chain but cannot be applied to the ledger: ${error instanceof Error ? error.message : "invariant failure"}; reconcile manually`,
+          receipt: previousReceipt,
+          position: atJournal,
+          pendingTxHash,
+          reconcile: true,
+          idempotent: true,
+        });
+      }
+      const receipt = createReceipt({
+        id: createReceiptId(),
+        positionId: atJournal.id,
+        action: "REPAY",
+        requestedAmount: amount,
+        previousState: previousReceipt.previousState,
+        result: "ALLOW",
+        reason: "Ambiguous repay broadcast reconciled as committed",
+        resultingState: next.state,
+        transitionRef: `satvm:live:repay:${reconciliation.txHash}`,
+        createdAt: new Date().toISOString(),
+      });
+      await commitTransition(next, receipt);
+      await rememberProcessedDraw(fingerprint, receipt);
+      return NextResponse.json({ decision: "ALLOW", receipt, position: next, idempotent: true, reconciled: true });
+    }
+  } else if (previousReceipt) {
     // Re-read so an idempotent replay reports the position's CURRENT state
     // rather than a snapshot a later transition has already superseded.
     const current = await getPosition(before.id);
@@ -66,15 +149,59 @@ export async function POST(request: Request) {
     return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
   }
 
+  // State machine enforced: EMPTY has nothing to repay against. FROZEN and
+  // UNLOCKABLE repayment stays permitted so the exit path remains reachable.
+  if (!canTransition(current.state, "REPAY")) {
+    const receipt = createReceipt({
+      id: createReceiptId(),
+      positionId: current.id,
+      action: "REPAY",
+      requestedAmount: amount,
+      previousState: current.state,
+      result: "DENY",
+      reason: `Position state ${current.state} does not permit REPAY`,
+      resultingState: current.state,
+      createdAt: new Date().toISOString(),
+    });
+    await addReceipt(receipt);
+    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
+  }
+
+  // Compute and assert the post-repay position BEFORE broadcast.
+  const next = applyRepay(current, repayable);
+  try {
+    assertPositionInvariants(next);
+  } catch (error) {
+    const receipt = createReceipt({
+      id: createReceiptId(),
+      positionId: current.id,
+      action: "REPAY",
+      requestedAmount: amount,
+      previousState: current.state,
+      result: "DENY",
+      reason: `Post-repay position would violate invariants: ${error instanceof Error ? error.message : "invariant failure"}`,
+      resultingState: current.state,
+      createdAt: new Date().toISOString(),
+    });
+    await addReceipt(receipt);
+    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
+  }
+
   const txHex = typeof body.txHex === "string" && body.txHex.trim() ? body.txHex.trim() : undefined;
-  const outcome = await submitLiveTransition({
-    positionId: current.id,
-    action: "REPAY",
-    amount: repayable,
-    txHex,
-    vaultRef: current.vaultRef,
-    requireTxHexInLiveMode: true,
-  });
+  // A zero repayable amount in live mode moves no value: there is no
+  // principal output to verify and no transaction to broadcast. It is a
+  // ledger no-op, not a self-payment.
+  const outcome =
+    repayable === 0 && isLiveMode()
+      ? ({ ok: true, transition: undefined } as const)
+      : await submitLiveTransition({
+          positionId: current.id,
+          action: "REPAY",
+          amount: repayable,
+          txHex,
+          vaultRef: current.vaultRef,
+          requireTxHexInLiveMode: true,
+        });
   if (!outcome.ok) {
     const receipt = createReceipt({
       id: createReceiptId(),
@@ -85,35 +212,22 @@ export async function POST(request: Request) {
       result: "DENY",
       reason: outcome.reason,
       resultingState: current.state,
-      transitionRef: outcome.pendingTxHash ? `satvm:live:pending:${outcome.pendingTxHash}` : undefined,
+      transitionRef: outcome.pending ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
       createdAt: new Date().toISOString(),
     });
     await addReceipt(receipt);
-    // A repayment whose broadcast is merely unconfirmed is journaled like a draw:
-    // the hash is on its way to committing, and re-broadcasting it is not the fix.
-    if (outcome.pendingTxHash) await rememberProcessedDraw(fingerprint, receipt);
+    // A repayment whose broadcast is ambiguous is journaled like a draw,
+    // hash or not: re-broadcasting it is not the fix, reconciliation is.
+    if (outcome.pending) await rememberProcessedDraw(fingerprint, receipt);
     return NextResponse.json({
       decision: "DENY",
       reason: outcome.reason,
       receipt,
       position: current,
-      ...(outcome.pendingTxHash ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
+      ...(outcome.pending ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
     });
   }
   const transition = outcome.transition;
-
-  const debtUnits = current.debtUnits - repayable;
-  const next = {
-    ...current,
-    debtUnits,
-    state: debtUnits === 0 ? ("REPAID" as const) : current.state,
-    exitStatus: debtUnits === 0 ? ("AVAILABLE" as const) : current.exitStatus,
-    nonce: current.nonce + 1,
-  };
-  // Refresh the stored attestation to the post-repay debt so the UI and the next
-  // gate see the real ratio immediately.
-  next.latestProof = deriveHealthProof(next);
-  assertPositionInvariants(next);
 
   const receipt = createReceipt({
     id: createReceiptId(),
@@ -124,11 +238,11 @@ export async function POST(request: Request) {
     result: "ALLOW",
     reason: repayable ? "Repayment accepted while collateral remains locked" : "No outstanding debt to repay",
     resultingState: next.state,
-    transitionRef: transition.transitionRef,
+    transitionRef: transition?.transitionRef,
     createdAt: new Date().toISOString(),
   });
   await commitTransition(next, receipt);
   await rememberProcessedDraw(fingerprint, receipt);
-  return NextResponse.json({ decision: "ALLOW", receipt, position: next, ...(isLiveMode() ? { transition } : {}) });
+  return NextResponse.json({ decision: "ALLOW", receipt, position: next, ...(isLiveMode() && transition ? { transition } : {}) });
   });
 }

@@ -52,6 +52,14 @@ const envSchema = z.object({
   MAX_TEST_SATS: z.coerce.number().int().positive().default(5000),
   MAX_DRAWS_PER_POSITION: z.coerce.number().int().nonnegative().default(3),
   CREDIT_UNIT_SATS: z.coerce.number().int().positive().default(10),
+  // X-only pubkey (64 hex) of the lender/treasury that must receive REPAY
+  // principal in live mode. Empty means unconfigured, and live repayment
+  // then fails closed: without a named lender, a repay-to-self transaction
+  // is indistinguishable from a real repayment and would extinguish debt
+  // for free. Never the vault Taproot output key (nobody holds it).
+  LENDER_XONLY_PUBKEY: z
+    .union([z.string().regex(/^[0-9a-fA-F]{64}$/), z.literal("")])
+    .default(""),
   MIN_HEALTH_BPS: z.coerce.number().int().positive().default(12500),
   PROOF_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(300),
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(720),
@@ -284,6 +292,13 @@ export const env = {
   },
   creditUnitSats(): number {
     return readInt("CREDIT_UNIT_SATS", 10);
+  },
+  /** Lender/treasury x-only pubkey that must receive live REPAY principal. */
+  lenderXonlyPubkey(): string | undefined {
+    const raw = process.env.LENDER_XONLY_PUBKEY?.trim().toLowerCase();
+    if (!raw) return undefined;
+    if (!/^[0-9a-f]{64}$/.test(raw)) invalid("LENDER_XONLY_PUBKEY", "expected a 64-hex x-only public key");
+    return raw;
   },
   minHealthBps(): number {
     return readInt("MIN_HEALTH_BPS", 12500);

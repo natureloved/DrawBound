@@ -1,6 +1,7 @@
 import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
 import { isTachiLiveError } from "@/lib/tachi/errors";
-import type { TachiTransitionReceipt } from "@/lib/tachi/adapter";
+import type { TachiTransitionReceipt, TransitionReconciliation } from "@/lib/tachi/adapter";
+import type { DecisionReceipt } from "@/lib/domain/types";
 import { createHash } from "node:crypto";
 import { getSeenTx, rememberSeenTx } from "@/lib/store";
 
@@ -32,7 +33,49 @@ export function txFingerprint(txHex: string): string {
  */
 export type TransitionOutcome =
   | { ok: true; transition: TachiTransitionReceipt }
-  | { ok: false; reason: string; pendingTxHash?: string };
+  | {
+      ok: false;
+      reason: string;
+      /**
+       * True when the broadcast outcome is ambiguous (accepted but not
+       * observed committed, or the broadcast call itself threw). The caller
+       * MUST journal the denial receipt so a retry reconciles instead of
+       * re-broadcasting — including when no hash is known yet.
+       */
+      pending?: boolean;
+      pendingTxHash?: string;
+    };
+
+/** Journal reference for an ambiguous broadcast; "unknown" when no hash exists. */
+export function pendingTransitionRef(txHash?: string): string {
+  return `satvm:live:pending:${txHash ?? "unknown"}`;
+}
+
+export function isPendingReceipt(receipt: DecisionReceipt): boolean {
+  return receipt.result === "DENY" && (receipt.transitionRef?.startsWith("satvm:live:pending:") ?? false);
+}
+
+export function pendingTxHashFromReceipt(receipt: DecisionReceipt): string | undefined {
+  if (!isPendingReceipt(receipt)) return undefined;
+  const hash = receipt.transitionRef?.slice("satvm:live:pending:".length);
+  return hash && hash !== "unknown" ? hash : undefined;
+}
+
+/**
+ * Ask the daemon what became of a journaled ambiguous broadcast. Never
+ * re-broadcasts. A pending entry with no hash, a fixture adapter, or an
+ * unreachable daemon all stay "pending": the journal keeps blocking blind
+ * retries until a terminal answer exists.
+ */
+export async function reconcilePendingReceipt(
+  receipt: DecisionReceipt,
+): Promise<TransitionReconciliation> {
+  const txHash = pendingTxHashFromReceipt(receipt);
+  if (!txHash) return { status: "pending", txHash: "", log: "no daemon hash was journaled for this broadcast" };
+  const adapter = getTachiAdapter();
+  if (!adapter.reconcileTransition) return { status: "pending", txHash, log: "adapter cannot reconcile by hash" };
+  return adapter.reconcileTransition(txHash);
+}
 
 export async function submitLiveTransition(input: {
   positionId: string;
@@ -72,6 +115,18 @@ export async function submitLiveTransition(input: {
   if (requireTxHexInLiveMode && isLiveMode() && !transitionInput.txHex) {
     return { ok: false, reason: "Live mode requires a real Taurus-signed txHex to broadcast" };
   }
+  // Bind the txHex to this transition context BEFORE broadcast: a crash
+  // mid-broadcast must not leave bytes that a later request can re-purpose
+  // for a different position, action or amount.
+  if (fingerprint) {
+    await rememberSeenTx({
+      fingerprint,
+      positionId: transitionInput.positionId,
+      action: transitionInput.action,
+      amount: transitionInput.amount,
+      createdAt: new Date().toISOString(),
+    });
+  }
   try {
     const transition = await getTachiAdapter().submitCreditTransition(transitionInput);
     if (fingerprint) {
@@ -98,7 +153,7 @@ export async function submitLiveTransition(input: {
           createdAt: new Date().toISOString(),
         });
       }
-      return { ok: false, reason, pendingTxHash: error.txHash };
+      return { ok: false, reason, pending: true, pendingTxHash: error.txHash };
     }
     return { ok: false, reason };
   }

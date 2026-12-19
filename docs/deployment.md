@@ -35,6 +35,7 @@ Every variable is validated at boot (`src/lib/config/env.ts`); a malformed value
 | `REQUIRE_OWNERSHIP_PROOF` | `false` | refuse connecting P2TR vaults without a valid BIP-322 ownership proof |
 | `MIN_HEALTH_BPS` | `12500` | covenant minimum (125%) |
 | `CREDIT_UNIT_SATS` | `10` | collateral sats per credit unit |
+| `LENDER_XONLY_PUBKEY` | — | lender/treasury x-only key that must receive live REPAY principal; unset means live repayment fails closed (repay-to-self cannot extinguish debt) |
 | `MAX_TEST_SATS` | `5000` | collateral cap for seeded positions, and the ceiling on the obligation a live transition may commit |
 | `MAX_DRAWS_PER_POSITION` | `3` | 0 disables the cap |
 | `PROOF_MAX_AGE_SECONDS` | `300` | derived-attestation freshness window |

@@ -215,6 +215,11 @@ export class SqliteStorageRepository {
     database.prepare("INSERT OR REPLACE INTO processed_draws (fingerprint, json) VALUES (?, ?)").run(fingerprint, JSON.stringify(receipt));
   }
 
+  async forgetProcessedDraw(fingerprint: string): Promise<void> {
+    const database = await this.open();
+    database.prepare("DELETE FROM processed_draws WHERE fingerprint = ?").run(fingerprint);
+  }
+
   // --- Proofs ---
 
   async saveProof(proof: LoanHealthProof): Promise<void> {

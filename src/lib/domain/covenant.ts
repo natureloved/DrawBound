@@ -1,4 +1,5 @@
 import type { CreditPosition, LoanHealthProof } from "./types";
+import { canTransition } from "./state-machine";
 import { env } from "../config/env";
 
 export interface CovenantInput {
@@ -45,6 +46,53 @@ export function calculateCreditLimit(collateralSats: number): number {
   return Math.max(1, Math.floor(collateralSats / collateralSatsPerUnit()));
 }
 
+/**
+ * Largest total debt (units) whose obligation still satisfies the health
+ * floor: collateralSats / (debtUnits * satsPerUnit) >= minHealthBps / 10000.
+ * At the defaults (5000 sats, 10 sats/unit, 12500 bps) this is 400 units,
+ * NOT the 500-unit nominal credit limit: drawing to the credit limit is
+ * 100% LTV, which is below the 125% floor. BigInt keeps the comparison
+ * exact at any collateral size. Returns 0 when the floor or the collateral
+ * is not a usable positive integer (fail closed).
+ */
+export function maxDebtUnitsForHealth(
+  position: Pick<CreditPosition, "collateralSats" | "minHealthBps">,
+): number {
+  const { collateralSats, minHealthBps } = position;
+  if (!Number.isInteger(collateralSats) || collateralSats <= 0) return 0;
+  if (!Number.isInteger(minHealthBps) || minHealthBps <= 0) return 0;
+  const cap =
+    (BigInt(collateralSats) * 10000n) /
+    (BigInt(minHealthBps) * BigInt(collateralSatsPerUnit()));
+  return cap > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(cap);
+}
+
+/**
+ * Maximum additional units drawable right now: the tighter of the nominal
+ * credit limit and the post-draw health cap, minus debt already drawn.
+ * This is the number a UI should present as the draw ceiling; the raw
+ * credit limit overstates it whenever minHealthBps > 10000.
+ */
+export function maxDrawUnits(
+  position: Pick<CreditPosition, "collateralSats" | "creditLimitUnits" | "debtUnits" | "minHealthBps">,
+): number {
+  const effectiveCreditLimit = position.creditLimitUnits || calculateCreditLimit(position.collateralSats);
+  const ceiling = Math.min(effectiveCreditLimit, maxDebtUnitsForHealth(position));
+  return Math.max(0, ceiling - position.debtUnits);
+}
+
+/** Projected health (bps) if `requestedAmount` were drawn on top of current debt. */
+export function postDrawHealthBps(
+  position: Pick<CreditPosition, "collateralSats" | "debtUnits">,
+  requestedAmount: number,
+): number {
+  const postDebtUnits = position.debtUnits + requestedAmount;
+  if (postDebtUnits <= 0) return Number.POSITIVE_INFINITY;
+  const obligationSats = postDebtUnits * collateralSatsPerUnit();
+  if (obligationSats <= 0 || position.collateralSats <= 0) return 0;
+  return Math.floor((position.collateralSats / obligationSats) * 10000);
+}
+
 export function evaluateDraw({
   position,
   proof,
@@ -61,8 +109,22 @@ export function evaluateDraw({
     reason,
     resultingState: position.state === "EXITED" ? "EXITED" : "FROZEN",
   });
+  // A state-machine refusal preserves the current state instead of freezing:
+  // FROZEN stays FROZEN (repay/unlock remain reachable), UNLOCKABLE stays
+  // UNLOCKABLE, EMPTY stays EMPTY. Freezing here would let a rejected draw
+  // attempt move a position backwards through the lifecycle.
+  const denyPreservingState = (reason: string): CovenantDecision => ({
+    allowed: false,
+    reason,
+    resultingState: position.state,
+  });
 
   if (position.state === "EXITED") return deny("Position has exited");
+  // State machine is enforced at the gate, not just documented: FROZEN,
+  // EMPTY and UNLOCKABLE positions cannot open new credit.
+  if (!canTransition(position.state, "DRAW")) {
+    return denyPreservingState(`Position state ${position.state} does not permit DRAW`);
+  }
   if (requestedAmount <= 0 || !Number.isInteger(requestedAmount)) return deny("Amount must be a positive whole unit");
 
   // Replay / out-of-order guard: the presented nonce must match the position state.
@@ -89,6 +151,39 @@ export function evaluateDraw({
   if (proof.covenantVersion !== expectedCovenantVersion) return deny("Covenant version mismatch");
   if (new Date(proof.expiresAt).getTime() <= now.getTime()) return deny("Proof is stale");
   if (proof.healthBps < position.minHealthBps) return deny("Loan health is below covenant threshold");
+
+  // Post-draw health: the proof attests health at CURRENT debt, so checking
+  // it alone lets a draw take the position to 100% LTV (the full credit
+  // limit) under a 125% floor. The covenant must evaluate the debt this
+  // draw would create against collateral and the floor, and cap the draw
+  // at maxDrawUnits.
+  if (!Number.isInteger(position.minHealthBps) || position.minHealthBps <= 0) {
+    return deny("Covenant health floor is not configured");
+  }
+  if (requestedAmount > maxDrawUnits(position)) {
+    return deny(
+      `Requested amount exceeds maximum draw of ${maxDrawUnits(position)} units at the ` +
+        `${position.minHealthBps} bps health floor (post-draw health would be ` +
+        `${postDrawHealthBps(position, requestedAmount)} bps)`,
+    );
+  }
+  // The proof may value collateral differently from the recorded sats
+  // (external oracle). When debt is already outstanding its health ratio
+  // scales deterministically with debt, so require the proof-implied
+  // post-draw health to clear the floor too. At zero debt the proof ratio
+  // is capped and carries no collateral information; the position-based
+  // cap above is the binding check there.
+  if (position.debtUnits > 0) {
+    // Integer comparison with +1 bp tolerance: attested health is floored,
+    // so a draw landing exactly on the floor (16666 bps at 300 units debt,
+    // 12500 after drawing 100) must not fail on rounding alone.
+    const scaledNumerator = BigInt(Math.floor(proof.healthBps) + 1) * BigInt(position.debtUnits);
+    const floorNumerator =
+      BigInt(position.minHealthBps) * BigInt(position.debtUnits + requestedAmount);
+    if (scaledNumerator <= floorNumerator) {
+      return deny("Post-draw loan health is below covenant threshold");
+    }
+  }
 
   return { allowed: true, reason: "Fresh verified proof satisfies covenant", resultingState: "ACTIVE" };
 }

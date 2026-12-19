@@ -403,6 +403,57 @@ export function summarizeLockedVtxos(payload: unknown): LockedVtxoSummary {
   return { sats: total, count: raw.length, complete: true, empty: false, reason: `${raw.length} locked VTXO(s)` };
 }
 
+export interface LockedVtxoEntry {
+  id: string;
+  sats: number;
+}
+
+export interface LockedVtxoList {
+  vtxos: LockedVtxoEntry[];
+  /** Total locked sats. Only trustworthy when `complete` is true. */
+  sats: number;
+  /** True when every entry carried a readable id and amount, with no duplicates. */
+  complete: boolean;
+  empty: boolean;
+  reason: string;
+}
+
+/**
+ * Parse a `/tachi_vtxoLocked` response into bindable entries (id + sats).
+ * `summarizeLockedVtxos` answers "how much collateral"; transition
+ * verification additionally needs WHICH VTXOs are locked, so an unlock can
+ * be required to spend exactly those and a draw/repay can be required to
+ * spend none of them. An entry without an id cannot be bound, so the list
+ * is incomplete and callers must refuse rather than guess.
+ */
+export function parseLockedVtxos(payload: unknown): LockedVtxoList {
+  const summary = summarizeLockedVtxos(payload);
+  if (!summary.complete) {
+    return { vtxos: [], sats: 0, complete: false, empty: summary.empty, reason: summary.reason };
+  }
+  if (summary.empty) {
+    return { vtxos: [], sats: 0, complete: true, empty: true, reason: summary.reason };
+  }
+  const record = payload as Record<string, unknown>;
+  const raw = (record.vtxos ?? record.vtxos_locked ?? record.locked_vtxos) as unknown[];
+  const vtxos: LockedVtxoEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const r = (entry ?? {}) as Record<string, unknown>;
+    const id = (str(r.id) || str(r.vtxo_id) || str(r.vtxoId)).toLowerCase();
+    const sats = vtxoSats(entry);
+    if (!id) {
+      return { vtxos: [], sats: 0, complete: false, empty: false, reason: "locked-VTXO entry has no id to bind inputs against" };
+    }
+    if (seen.has(id)) {
+      return { vtxos: [], sats: 0, complete: false, empty: false, reason: "locked-VTXO response lists the same VTXO twice" };
+    }
+    seen.add(id);
+    vtxos.push({ id, sats });
+  }
+  return { vtxos, sats: summary.sats, complete: true, empty: false, reason: summary.reason };
+}
+
 export interface BroadcastOutcome {
   /** CheckTx code; non-zero means the mempool refused the transaction. */
   code: number;
@@ -530,6 +581,27 @@ export function parseDecodedTx(payload: unknown): {
   };
 }
 
+export interface DecodedTransitionIntent {
+  action: "DRAW" | "REPAY" | "UNLOCK";
+  amountSats: number;
+  vaultOutputKeyHex?: string;
+  /** Borrower x-only key. When supplied the signer must be this key. */
+  borrowerKeyHex?: string;
+  /**
+   * Lender/treasury x-only key that must receive REPAY principal.
+   * Required for REPAY: without a named lender, repay-to-self cannot be
+   * distinguished from repayment and debt would extinguish for free.
+   */
+  lenderKeyHex?: string;
+  /**
+   * The vault locked VTXOs as read from the daemon immediately before
+   * broadcast. Required for UNLOCK (inputs must be exactly this set);
+   * for DRAW/REPAY no input may come from this set, so collateral stays
+   * locked while credit moves.
+   */
+  lockedVtxos?: LockedVtxoEntry[];
+}
+
 /**
  * Verify a daemon-decoded live transition against the intent the gate
  * approved. Fails closed: a decode that omits signer, inputs, or outputs
@@ -537,11 +609,17 @@ export function parseDecodedTx(payload: unknown): {
  * Rules: signer present; type transfer-like; value conserved
  * (inputs = outputs + fee); no output to the vault output key (stranded);
  * DRAW/REPAY carry exactly one principal output of amountSats and every
- * other output (change) returns to the signer; UNLOCK pays only the signer.
+ * other output (change) returns to the signer. The principal recipient is
+ * checked per action: DRAW principal pays the borrower x-only key (the
+ * signer, bound to the vault by the caller), REPAY principal pays the
+ * configured lender key and never the signer. UNLOCK spends exactly the
+ * locked VTXO set and returns the total collateral (minus fee) to the
+ * signer, so a dust self-transfer cannot mark a funded vault EXITED and
+ * strand its collateral.
  */
 export function verifyDecodedTransition(
   decoded: ReturnType<typeof parseDecodedTx>,
-  intent: { action: "DRAW" | "REPAY" | "UNLOCK"; amountSats: number; vaultOutputKeyHex?: string },
+  intent: DecodedTransitionIntent,
 ): { signer: string } {
   const fail = (reason: string): never => {
     throw new TachiLiveError(`Refusing broadcast: ${reason}`, { code: "PAYLOAD" });
@@ -568,13 +646,79 @@ export function verifyDecodedTransition(
   if (inTotal !== outTotal + decoded.feeSats) {
     fail(`value is not conserved: inputs ${inTotal} != outputs ${outTotal} + fee ${decoded.feeSats}`);
   }
+  const inputIds = new Set<string>();
+  for (const input of decoded.vin) {
+    if (inputIds.has(input.vtxoId)) fail("a decoded input VTXO is spent twice");
+    inputIds.add(input.vtxoId);
+  }
+  const borrower = intent.borrowerKeyHex?.toLowerCase();
+  if (borrower !== undefined) {
+    if (!/^[0-9a-f]{64}$/.test(borrower)) fail("borrower key is not an x-only public key");
+    if (decoded.pubkey !== borrower) fail("decoded signer is not the borrower x-only key for this vault");
+  }
+  const lockedById = new Map((intent.lockedVtxos ?? []).map((v) => [v.id.toLowerCase(), v.sats]));
+
   if (intent.action === "UNLOCK") {
     if (decoded.vout.some((o) => o.owner !== decoded.pubkey)) fail("unlock outputs must return to the signer");
+    if (!intent.lockedVtxos || intent.lockedVtxos.length === 0) {
+      fail("unlock cannot be verified without the vault locked VTXO set; refusing to exit on an unbound transaction");
+    }
+    // Inputs must be exactly the locked set, id for id and sat for sat:
+    // spending less strands the remainder behind an EXITED position, and
+    // spending anything else is not a collateral return at all.
+    if (decoded.vin.length !== lockedById.size) {
+      fail(
+        `unlock spends ${decoded.vin.length} input(s) but the vault has ${lockedById.size} locked VTXO(s); ` +
+          "unlock must spend every locked VTXO so no collateral is stranded",
+      );
+    }
+    for (const input of decoded.vin) {
+      const lockedSats = lockedById.get(input.vtxoId);
+      if (lockedSats === undefined) fail("unlock spends an input that is not a locked VTXO of this vault");
+      if (lockedSats !== input.valueSats) {
+        fail("unlock input value does not match the locked VTXO value read from the daemon");
+      }
+    }
+    const lockedTotal = [...lockedById.values()].reduce((s, v) => s + v, 0);
+    if (outTotal !== lockedTotal - decoded.feeSats) {
+      fail(
+        `unlock returns ${outTotal} sats but total locked collateral is ${lockedTotal} sats ` +
+          `(expected ${lockedTotal - decoded.feeSats} after fee); refusing to strand collateral`,
+      );
+    }
   } else {
+    // DRAW/REPAY move credit, not collateral: no input may be a locked VTXO.
+    for (const input of decoded.vin) {
+      if (lockedById.has(input.vtxoId)) {
+        fail(`${intent.action} spends a locked collateral VTXO; collateral must stay locked`);
+      }
+    }
     if (intent.amountSats <= 0) fail("principal amount must be positive");
     const principal = decoded.vout.filter((o) => o.amountSats === intent.amountSats);
     if (principal.length !== 1) {
       fail(`expected exactly one ${intent.amountSats}-sat principal output for ${intent.action}, decoded ${principal.length}`);
+    }
+    if (intent.action === "DRAW") {
+      if (principal[0].owner !== decoded.pubkey) {
+        fail("draw principal must pay the borrower x-only key, not a third party");
+      }
+    } else {
+      const lender = intent.lenderKeyHex?.toLowerCase();
+      if (!lender || !/^[0-9a-f]{64}$/.test(lender)) {
+        fail("repay lender recipient is not configured (LENDER_XONLY_PUBKEY); refusing to extinguish debt without a named lender");
+      }
+      if (lender === decoded.pubkey) {
+        fail("repay lender key equals the borrower signer; repay-to-self cannot extinguish debt");
+      }
+      if (intent.vaultOutputKeyHex && lender === intent.vaultOutputKeyHex.toLowerCase()) {
+        fail("repay lender key is the vault Taproot output key, which nobody holds; funds would be stranded");
+      }
+      if (principal[0].owner === decoded.pubkey) {
+        fail("repay principal pays the borrower signer (repay-to-self); debt cannot extinguish without paying the lender");
+      }
+      if (principal[0].owner !== lender) {
+        fail("repay principal must pay the lender x-only key");
+      }
     }
     const change = decoded.vout.filter((o) => o !== principal[0]);
     if (change.some((o) => o.owner !== decoded.pubkey)) {

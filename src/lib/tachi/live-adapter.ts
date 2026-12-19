@@ -1,4 +1,4 @@
-import type { TachiAdapter } from "./adapter";
+import type { TachiAdapter, TransitionReconciliation } from "./adapter";
 import { createLiveChainClient, type LiveChainClient } from "./live-client";
 import { env } from "@/lib/config/env";
 import { policy } from "@/lib/security/policy";
@@ -13,6 +13,7 @@ import {
   parseBroadcastOutcome,
   parseCommitOutcome,
   parseDecodedTx,
+  parseLockedVtxos,
   summarizeLockedVtxos,
   verifyDecodedTransition,
   type DaemonAttestation,
@@ -328,14 +329,31 @@ export class LiveTachiAdapter implements TachiAdapter {
           { code: "PAYLOAD" },
         );
       }
+      // Bind inputs to the vault locked VTXO set, read fresh from the
+      // daemon: UNLOCK must spend exactly that set (total collateral
+      // returned), DRAW/REPAY must spend none of it. An unreadable locked
+      // read refuses the broadcast instead of guessing which VTXOs are
+      // collateral.
+      const locked = parseLockedVtxos(await this.client.getLockedVtxos(input.vaultRef ?? ""));
+      if (!locked.complete) {
+        throw new TachiLiveError(
+          `Refusing broadcast: locked-VTXO read for this vault is unusable (${locked.reason}); ` +
+            "inputs cannot be bound to collateral",
+          { code: "CHAIN_READ", details: { vaultRef: input.vaultRef ?? "" } },
+        );
+      }
       // Verify what the transaction actually does against the approved intent:
-      // signer, type, recipients, amounts, change ownership, conservation,
-      // and never an output to the vault output key.
+      // signer, type, recipients (borrower for DRAW principal, configured
+      // lender for REPAY principal, never repay-to-self), amounts, change
+      // ownership, conservation, locked-input binding, and never an output
+      // to the vault output key.
       const vaultOutputKeyHex = input.vaultRef ? decodeSegwitAddress(input.vaultRef)?.programHex : undefined;
       const { signer } = verifyDecodedTransition(decoded, {
         action: input.action,
         amountSats: Math.abs(Math.trunc(input.amount)) * env.creditUnitSats(),
         vaultOutputKeyHex,
+        lenderKeyHex: input.action === "REPAY" ? env.lenderXonlyPubkey() : undefined,
+        lockedVtxos: locked.vtxos,
       });
       // Bind signer to this vault via the daemon vault record, and prove
       // every input VTXO is currently owned unspent by the signer.
@@ -362,20 +380,48 @@ export class LiveTachiAdapter implements TachiAdapter {
         );
       }
       const owned = (await addressVtxos(signer)) as {
-        vtxos?: Array<{ id?: string; vtxo_id?: string; spent?: boolean }>;
+        vtxos?: Array<{
+          id?: string;
+          vtxo_id?: string;
+          spent?: boolean;
+          locked?: boolean;
+          amount?: number | string;
+          amountSats?: number | string;
+          amount_sats?: number | string;
+          value_sats?: number | string;
+        }>;
       };
-      const ownedIds = new Set(
-        (owned.vtxos ?? [])
-          .filter((v) => !v.spent)
-          .map((v) => (v.id ?? v.vtxo_id ?? "").toLowerCase())
-          .filter(Boolean),
-      );
+      const ownedById = new Map<string, NonNullable<typeof owned.vtxos>[number]>();
+      for (const v of owned.vtxos ?? []) {
+        const id = (v.id ?? v.vtxo_id ?? "").toLowerCase();
+        if (id) ownedById.set(id, v);
+      }
       for (const vin of decoded.vin) {
-        if (!ownedIds.has(vin.vtxoId)) {
+        const entry = ownedById.get(vin.vtxoId);
+        if (!entry || entry.spent) {
           throw new TachiLiveError(
             "Refusing broadcast: a decoded input VTXO is not owned unspent by the signer",
             { code: "PAYLOAD" },
           );
+        }
+        // The daemon flags locked VTXOs on the address list too. DRAW/REPAY
+        // inputs must be unlocked spendable VTXOs; only UNLOCK may spend
+        // locked collateral (and only the exact locked set, checked above).
+        if (input.action !== "UNLOCK" && entry.locked) {
+          throw new TachiLiveError(
+            "Refusing broadcast: a decoded input VTXO is locked for the vault; collateral must stay locked",
+            { code: "PAYLOAD" },
+          );
+        }
+        const rawAmount = entry.amountSats ?? entry.amount_sats ?? entry.amount ?? entry.value_sats;
+        if (rawAmount !== undefined && rawAmount !== null && rawAmount !== "") {
+          const amount = Number(rawAmount);
+          if (!Number.isFinite(amount) || Math.trunc(amount) !== vin.valueSats) {
+            throw new TachiLiveError(
+              "Refusing broadcast: a decoded input value does not match the daemon VTXO amount",
+              { code: "PAYLOAD" },
+            );
+          }
         }
       }
     } catch (error) {
@@ -395,7 +441,17 @@ export class LiveTachiAdapter implements TachiAdapter {
     try {
       outcome = parseBroadcastOutcome(await this.client.broadcastTxSync(txHex));
     } catch (error) {
-      throw new TachiLiveError(`Live broadcast failed: ${errorMessage(error, "daemon unreachable")}`, { code: "REJECTED" });
+      // A thrown broadcast call is AMBIGUOUS, not a rejection: the request
+      // may have reached the daemon and committed before the connection
+      // failed. Reporting REJECTED would invite a blind re-broadcast of a
+      // transition that may already have moved value. Surface UNCONFIRMED
+      // with the daemon decode hash so the caller journals it and a retry
+      // reconciles by hash instead of re-submitting.
+      throw new TachiLiveError(
+        `Live broadcast outcome unknown: ${errorMessage(error, "daemon unreachable")}. ` +
+          "The transaction may have been accepted; reconcile by hash before retrying.",
+        { code: "UNCONFIRMED", txHash: daemonHash },
+      );
     }
     if (outcome.code !== 0) {
       throw new TachiLiveError(
@@ -444,6 +500,35 @@ export class LiveTachiAdapter implements TachiAdapter {
       blockHash: confirmed.blockHash || undefined,
       chainId: attestation.advertisedChainId || undefined,
     };
+  }
+
+  /**
+   * Reconcile a journaled ambiguous broadcast by hash. One status read, no
+   * polling and no re-broadcast: committed means apply the ledger
+   * transition, failed means the journal entry may be cleared, anything
+   * else (including an unreachable daemon) stays pending so the journal
+   * keeps blocking a blind retry.
+   */
+  async reconcileTransition(txHash: string): Promise<TransitionReconciliation> {
+    const txStatus = typeof this.client.getTransaction === "function" ? this.client.getTransaction.bind(this.client) : undefined;
+    if (!txStatus) return { status: "pending", txHash, log: "daemon client cannot look up transaction status" };
+    try {
+      await this.attest();
+      const outcome = parseCommitOutcome(await txStatus(txHash));
+      if (outcome.committed) {
+        return {
+          status: "committed",
+          txHash,
+          epoch: outcome.epoch || undefined,
+          blockHash: outcome.blockHash || undefined,
+          log: outcome.log || undefined,
+        };
+      }
+      if (outcome.failed) return { status: "failed", txHash, log: outcome.log || outcome.state || undefined };
+      return { status: "pending", txHash, log: outcome.log || outcome.state || undefined };
+    } catch (error) {
+      return { status: "pending", txHash, log: errorMessage(error, "status lookup failed") };
+    }
   }
 
   /** Poll `GET /tachi_tx?hash=` until the daemon reports a terminal answer. */

@@ -376,6 +376,9 @@ describe("LiveTachiAdapter", () => {
     it("uses the daemon hash from the decode when the broadcast echoes none", async () => {
       const { adapter } = adapterFor({
         broadcastPayload: { result: { code: 0 } },
+        // Unlock must spend exactly the locked VTXO set and return the
+        // total collateral minus fee.
+        lockedPayload: { vault: VAULT, count: 1, vtxos: [{ id: INPUT_VTXO, amount: 1100 }] },
         decodePayload: goodDecode({ tx_hash: "decodedhash", fee: 100, vin: [{ vtxo_id: INPUT_VTXO, value_sats: 1100 }], vout: [{ owner: SIGNER, amount: 1000 }] }),
       });
       const result = await adapter.submitCreditTransition({

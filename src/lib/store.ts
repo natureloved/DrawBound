@@ -169,6 +169,17 @@ export async function rememberProcessedDraw(fingerprint: string, receipt: Decisi
   await db.rememberProcessedDraw(fingerprint, receipt);
 }
 
+/**
+ * Clear a journaled transition after reconciliation proves its broadcast
+ * definitively failed. Without this, an ambiguous DENY entry blocks the
+ * same signed retry forever even though nothing ever landed on chain.
+ */
+export async function forgetProcessedDraw(fingerprint: string): Promise<void> {
+  await ensureLoaded();
+  processedDraws.delete(fingerprint);
+  await db.forgetProcessedDraw(fingerprint);
+}
+
 // --- Proofs ---
 
 export async function setProof(positionId: string, proof: LoanHealthProof): Promise<void> {

@@ -44,4 +44,21 @@ export interface TachiAdapter {
    * read instead of treating both as zero collateral.
    */
   readVault?(vaultRef: string): Promise<LiveVaultRead>;
+  /**
+   * Reconcile a previously journaled ambiguous broadcast by daemon hash.
+   * "committed" means the transition landed and the ledger must apply it;
+   * "failed" means it definitively did not and the journal entry may be
+   * cleared for a fresh retry; "pending" means still unknown and the
+   * journal must keep blocking re-broadcast. Absent on fixture adapters,
+   * which never produce ambiguous broadcasts.
+   */
+  reconcileTransition?(txHash: string): Promise<TransitionReconciliation>;
+}
+
+export interface TransitionReconciliation {
+  status: "committed" | "failed" | "pending";
+  txHash: string;
+  epoch?: number;
+  blockHash?: string;
+  log?: string;
 }

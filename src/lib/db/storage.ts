@@ -32,6 +32,12 @@ export interface StorageBackend {
   getProcessedDraw(fingerprint: string): Promise<DecisionReceipt | undefined>;
   getAllProcessedDraws(): Promise<Record<string, DecisionReceipt>>;
   rememberProcessedDraw(fingerprint: string, receipt: DecisionReceipt): Promise<void>;
+  /**
+   * Drop a journaled transition. Only for a pending entry whose broadcast
+   * reconciliation definitively failed: the transition never landed, so a
+   * fresh retry with the same fingerprint must be allowed to proceed.
+   */
+  forgetProcessedDraw(fingerprint: string): Promise<void>;
   saveProof(proof: LoanHealthProof): Promise<void>;
   getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined>;
   rememberSeenTx(record: SeenTxRecord): Promise<void>;
@@ -235,6 +241,12 @@ export class StorageRepository implements StorageBackend {
   async rememberProcessedDraw(fingerprint: string, receipt: DecisionReceipt): Promise<void> {
     await this.ensureLoaded();
     this.memoryState.processedDraws[fingerprint] = structuredClone(receipt);
+    await this.persist();
+  }
+
+  async forgetProcessedDraw(fingerprint: string): Promise<void> {
+    await this.ensureLoaded();
+    delete this.memoryState.processedDraws[fingerprint];
     await this.persist();
   }
 

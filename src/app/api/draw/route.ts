@@ -2,19 +2,27 @@ import { NextResponse } from "next/server";
 import { creditGate } from "@/lib/contracts/credit-gate";
 import { assertPositionInvariants } from "@/lib/domain/invariants";
 import { createReceipt, createReceiptId } from "@/lib/receipts/create";
-import { isLiveMode } from "@/lib/tachi";
+import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
+import { calculateCreditLimit } from "@/lib/domain/covenant";
 import { deriveHealthProof } from "@/lib/proofs/derive";
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { env } from "@/lib/config/env";
 import { authenticateAction } from "@/lib/auth/action-auth";
 import { badRequest, guardRateLimit, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
-import { submitLiveTransition } from "@/app/api/_lib/transition";
+import {
+  isPendingReceipt,
+  pendingTransitionRef,
+  pendingTxHashFromReceipt,
+  reconcilePendingReceipt,
+  submitLiveTransition,
+} from "@/app/api/_lib/transition";
 import type { CreditPosition, LoanHealthProof } from "@/lib/domain/types";
 import {
   addReceipt,
   archiveProof,
   commitTransition,
+  forgetProcessedDraw,
   getPosition,
   getProcessedDraw,
   rememberProcessedDraw,
@@ -46,21 +54,107 @@ export async function POST(request: Request) {
 
   return withPositionLock(before.id, async () => {
     const previousReceipt = await getProcessedDraw(fingerprint);
-    if (previousReceipt) {
-      return NextResponse.json({ decision: "ALLOW", receipt: previousReceipt, position: before, idempotent: true });
+    if (previousReceipt && isPendingReceipt(previousReceipt)) {
+      // Ambiguous broadcast journal: a retry reconciles by hash, it never
+      // re-broadcasts and it is not blocked forever. Committed applies the
+      // draw to the ledger, failed clears the journal and falls through to
+      // a fresh attempt, pending keeps blocking.
+      const atJournal = (await getPosition(before.id)) ?? before;
+      const pendingTxHash = pendingTxHashFromReceipt(previousReceipt);
+      if (atJournal.nonce !== nonce) {
+        return NextResponse.json({
+          decision: "DENY",
+          reason: "A previous ambiguous draw broadcast is journaled and the position has since moved; reconcile manually before retrying",
+          receipt: previousReceipt,
+          position: atJournal,
+          pendingTxHash,
+          reconcile: true,
+          idempotent: true,
+        });
+      }
+      const reconciliation = await reconcilePendingReceipt(previousReceipt);
+      if (reconciliation.status === "pending") {
+        return NextResponse.json({
+          decision: "DENY",
+          reason: previousReceipt.reason,
+          receipt: previousReceipt,
+          position: atJournal,
+          pendingTxHash,
+          reconcile: true,
+          idempotent: true,
+        });
+      }
+      if (reconciliation.status === "failed") {
+        await forgetProcessedDraw(fingerprint);
+        // The pending denial froze the position; the broadcast never
+        // landed, so restore the pre-draw state before the fresh attempt.
+        if (atJournal.state === "FROZEN" && previousReceipt.previousState !== "FROZEN") {
+          await savePosition({ ...atJournal, state: previousReceipt.previousState });
+        }
+      } else {
+        const next = {
+          ...atJournal,
+          debtUnits: atJournal.debtUnits + amount,
+          state: "ACTIVE" as const,
+          exitStatus: "LOCKED" as const,
+          drawCount: atJournal.drawCount + 1,
+          nonce: atJournal.nonce + 1,
+        };
+        try {
+          assertPositionInvariants(next);
+        } catch (error) {
+          return NextResponse.json({
+            decision: "DENY",
+            reason: `Reconciled draw committed on chain but cannot be applied to the ledger: ${error instanceof Error ? error.message : "invariant failure"}; reconcile manually`,
+            receipt: previousReceipt,
+            position: atJournal,
+            pendingTxHash,
+            reconcile: true,
+            idempotent: true,
+          });
+        }
+        next.latestProof = deriveHealthProof(next);
+        const receipt = createReceipt({
+          id: createReceiptId(),
+          positionId: atJournal.id,
+          action: "DRAW",
+          requestedAmount: amount,
+          proofDigest: previousReceipt.proofDigest,
+          previousState: previousReceipt.previousState,
+          result: "ALLOW",
+          reason: "Ambiguous draw broadcast reconciled as committed",
+          resultingState: next.state,
+          transitionRef: `satvm:live:draw:${reconciliation.txHash}`,
+          createdAt: new Date().toISOString(),
+        });
+        await commitTransition(next, receipt);
+        await rememberProcessedDraw(fingerprint, receipt);
+        return NextResponse.json({ decision: "ALLOW", receipt, position: next, idempotent: true, reconciled: true });
+      }
+    } else if (previousReceipt) {
+      const current = (await getPosition(before.id)) ?? before;
+      return NextResponse.json({ decision: previousReceipt.result, receipt: previousReceipt, position: current, idempotent: true });
     }
 
     // RE-READ inside the lock: `before` was resolved before any concurrent
     // request on this position could mutate it, so its nonce and debt are a
     // stale snapshot and must not gate the decision.
-    const current = (await getPosition(before.id)) ?? before;
+    let current = (await getPosition(before.id)) ?? before;
 
     const stale = nonceConflict(nonce, current.nonce);
     if (stale) return stale;
 
-    /** Every refusal on this route: freeze, record why, return the same envelope. */
-    const deny = async (reason: string, proof?: LoanHealthProof) => {
-      const next: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
+    /**
+     * Every refusal on this route: record why, return the same envelope.
+     * Resulting state defaults to FROZEN (EXITED stays EXITED); a
+     * state-machine refusal passes its preserved state through so a
+     * rejected draw cannot move UNLOCKABLE/EMPTY/FROZEN positions around.
+     */
+    const deny = async (reason: string, proof?: LoanHealthProof, resultingState?: CreditPosition["state"]) => {
+      const next: CreditPosition = {
+        ...current,
+        state: resultingState ?? (current.state === "EXITED" ? "EXITED" : "FROZEN"),
+      };
       await savePosition(next);
       if (proof) await setProof(current.id, proof);
       const receipt = createReceipt({
@@ -78,6 +172,27 @@ export async function POST(request: Request) {
       await addReceipt(receipt);
       return NextResponse.json({ decision: "DENY", reason, receipt, position: next });
     };
+
+    // In live mode the gate prices the draw against collateral read fresh
+    // from the locked VTXO set, not the connect-time snapshot: post-draw
+    // health is only meaningful against what the vault holds right now.
+    if (isLiveMode()) {
+      const adapter = getTachiAdapter();
+      if (adapter.readVault) {
+        try {
+          const read = await adapter.readVault(current.vaultRef);
+          current = {
+            ...current,
+            collateralSats: read.collateralSats,
+            creditLimitUnits: calculateCreditLimit(read.collateralSats),
+          };
+        } catch (error) {
+          return deny(
+            `Live collateral read failed: ${error instanceof Error ? error.message : "chain read unavailable"}`,
+          );
+        }
+      }
+    }
 
     // Refresh a current, debt-aware health attestation so the gate evaluates the position's
     // REAL present health (collateral vs drawn debt), not a stale snapshot from connect/refresh.
@@ -108,7 +223,27 @@ export async function POST(request: Request) {
       : { allowed: false, reason: "Loan-health proof failed verification", resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const) };
 
     if (!decision.allowed) {
-      return deny(decision.reason, freshProof);
+      return deny(decision.reason, freshProof, decision.resultingState);
+    }
+
+    // Compute and assert the post-draw position BEFORE broadcast. Asserting
+    // after the daemon commits would strand a real chain transition with
+    // no ledger entry, receipt, or journal record.
+    const next = {
+      ...current,
+      debtUnits: current.debtUnits + amount,
+      state: "ACTIVE" as const,
+      exitStatus: "LOCKED" as const,
+      drawCount: current.drawCount + 1,
+      nonce: current.nonce + 1,
+    };
+    try {
+      assertPositionInvariants(next);
+    } catch (error) {
+      return deny(
+        `Post-draw position would violate invariants: ${error instanceof Error ? error.message : "invariant failure"}`,
+        freshProof,
+      );
     }
 
     const txHex = typeof body.txHex === "string" && body.txHex.trim() ? body.txHex.trim() : undefined;
@@ -135,36 +270,28 @@ export async function POST(request: Request) {
         resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const),
         // The daemon hash, when one exists, is what makes the ambiguous case
         // auditable: it is the transaction to reconcile.
-        transitionRef: outcome.pendingTxHash ? `satvm:live:pending:${outcome.pendingTxHash}` : undefined,
+        transitionRef: outcome.pending ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
         createdAt: new Date().toISOString(),
       });
-      const next: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
-      await savePosition(next);
+      const frozen: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
+      await savePosition(frozen);
       await addReceipt(receipt);
-      if (outcome.pendingTxHash) {
-        // Journal it: a retry of this signed request must return this receipt
-        // instead of broadcasting the same transition a second time.
+      if (outcome.pending) {
+        // Journal every ambiguous broadcast, hash or not: a retry of this
+        // signed request must reconcile this receipt instead of
+        // broadcasting the same transition a second time.
         await rememberProcessedDraw(fingerprint, receipt);
       }
       return NextResponse.json({
         decision: "DENY",
         reason: outcome.reason,
         receipt,
-        position: next,
-        ...(outcome.pendingTxHash ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
+        position: frozen,
+        ...(outcome.pending ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
       });
     }
 
     const transition = outcome.transition;
-    const next = {
-      ...current,
-      debtUnits: current.debtUnits + amount,
-      state: "ACTIVE" as const,
-      exitStatus: "LOCKED" as const,
-      drawCount: current.drawCount + 1,
-      nonce: current.nonce + 1,
-    };
-    assertPositionInvariants(next);
     // Keep the attestation current with the post-draw debt so the next gate sees real health,
     // and return the position WITH that proof so the UI never shows a stale ratio.
     const postDrawProof = deriveHealthProof(next);

@@ -18,6 +18,8 @@ The recommended v0.3 stance is a **single-operator treasury**:
 - In fixture mode, drawn "credit" is bookkeeping only — nothing is transferred.
 - In live mode, the economic transfer happens in the operator-built Taurus transaction (the signed txHex DrawBound broadcasts). The operator IS the counterparty: you fund the draw out of your own treasury, you receive the repayment tx the borrower signs.
 - `ALLOWED_RECIPIENTS` is reserved for a future draw-destination allowlist (draws paying out to pre-approved addresses) and is intentionally not enforced yet.
+- Principal recipients ARE enforced pre-broadcast: DRAW principal must pay the borrower x-only key, and REPAY principal must pay the lender/treasury key named by `LENDER_XONLY_PUBKEY` (never the borrower signer, never the vault Taproot output key). Live repayment fails closed until that key is configured, so debt cannot extinguish via repay-to-self.
+- The draw ceiling is the tighter of the nominal credit limit and the post-draw health cap: at 5,000 sats collateral, 10 sats/unit and the 125% floor, max debt is 400 units, not the 500-unit credit limit (which would be 100% LTV).
 - OPEN: multi-lender pooling, P2P matching, and on-chain loan notes are all out of scope for v0.3.
 
 ## 3. Interest and fees — DECIDED (zero) for v0.3
