@@ -6,7 +6,7 @@ import type { CreditPosition, DecisionReceipt } from "@/lib/domain/types";
 import type { TachiReadOnlySnapshot } from "@/lib/tachi/read-only";
 import { explorerTxUrl, txHashFromTransitionRef } from "@/lib/tachi/explorer";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { generateSessionKeypair } from "@/lib/wallet/canonical";
+import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { LogoMark } from "@/components/logo-mark";
 
@@ -309,10 +309,26 @@ export default function VaultPage() {
       try {
         // Ephemeral browser keypair: the private key stays on this device.
         const keypair = generateSessionKeypair();
+        const challengeRes = await fetch("/api/wallet/challenge", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ vaultRef, sessionPublicKey: keypair.publicKey }),
+        });
+        const challengeData = await challengeRes.json().catch(() => ({}));
+        const possession = (challengeData as { possession?: { challenge: string; nonce: string } }).possession;
+        if (!challengeRes.ok || !possession) {
+          throw new Error("Could not obtain a session-key possession challenge; connect refused");
+        }
         const response = await fetch("/api/wallet/connect", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ vaultRef, sessionPublicKey: keypair.publicKey, ...(ownership ?? {}) }),
+          body: JSON.stringify({
+            vaultRef,
+            sessionPublicKey: keypair.publicKey,
+            possessionNonce: possession.nonce,
+            possessionSignature: signCanonical(possession.challenge, keypair.privateKey),
+            ...(ownership ?? {}),
+          }),
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error((data as ApiResult).detail ?? (data as ApiResult).error ?? "Wallet connection failed");
@@ -362,11 +378,11 @@ export default function VaultPage() {
           return;
         }
       }
-      setVaultInput(DEMO_VAULT);
-      void connect(DEMO_VAULT);
+      setConnectError("Fresh vault generation failed; no vault was substituted. Try again or paste a vault reference.");
+      setNotice({ tone: "deny", text: "Fresh vault generation failed; the shared demo vault was not substituted." });
     } catch {
-      setVaultInput(DEMO_VAULT);
-      void connect(DEMO_VAULT);
+      setConnectError("Fresh vault generation failed; no vault was substituted. Try again or paste a vault reference.");
+      setNotice({ tone: "deny", text: "Fresh vault generation failed; the shared demo vault was not substituted." });
     } finally {
       setGeneratingVault(false);
     }
