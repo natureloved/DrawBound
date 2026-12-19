@@ -241,7 +241,7 @@ describe("restoring an existing position requires proof", () => {
     // inherit control of the position with its outstanding debt.
     const second = await connect(vaultRef);
     expect(second.status).toBe(403);
-    expect(JSON.stringify(second.json)).toMatch(/ownership proof or an admin token/i);
+    expect(JSON.stringify(second.json)).toMatch(/ownership proof bound to this vault/i);
   });
 });
 
@@ -269,6 +269,7 @@ describe("connect route ownership proof matches the vault page's field names", (
     const operator = makeOperator();
     const issued = issueOwnershipChallenge(operator.address);
     const signature = Bip322Signer.sign(operator.wif, operator.address, issued.challenge);
+    process.env.VAULT_OWNERSHIP_BINDINGS = `${operator.address}=${operator.address}`;
     const res = await connectWithProof({
       vaultRef: operator.address,
       ownershipNonce: issued.nonce,
@@ -277,6 +278,7 @@ describe("connect route ownership proof matches the vault page's field names", (
     });
     expect(res.status).toBe(200);
     expect(res.json.ownershipVerified).toBe(true);
+    delete process.env.VAULT_OWNERSHIP_BINDINGS;
   });
 
   it("rejects the old page shape that sent `nonce` instead of `ownershipNonce`", async () => {

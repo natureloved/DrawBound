@@ -4,6 +4,7 @@ import { env } from "@/lib/config/env";
 import { policy } from "@/lib/security/policy";
 import { redactSecret } from "@/lib/security/redact";
 import { isSyntheticTransition } from "@/lib/wallet/transition-builder";
+import { decodeSegwitAddress } from "@/lib/wallet/bech32";
 import { TachiLiveError, isTachiLiveError, errorMessage } from "./errors";
 import {
   assertAttested,
@@ -13,6 +14,7 @@ import {
   parseCommitOutcome,
   parseDecodedTx,
   summarizeLockedVtxos,
+  verifyDecodedTransition,
   type DaemonAttestation,
   type LockedVtxoSummary,
 } from "./signet";
@@ -325,6 +327,56 @@ export class LiveTachiAdapter implements TachiAdapter {
             "which is not the transfer this protocol signs",
           { code: "PAYLOAD" },
         );
+      }
+      // Verify what the transaction actually does against the approved intent:
+      // signer, type, recipients, amounts, change ownership, conservation,
+      // and never an output to the vault output key.
+      const vaultOutputKeyHex = input.vaultRef ? decodeSegwitAddress(input.vaultRef)?.programHex : undefined;
+      const { signer } = verifyDecodedTransition(decoded, {
+        action: input.action,
+        amountSats: Math.abs(Math.trunc(input.amount)) * env.creditUnitSats(),
+        vaultOutputKeyHex,
+      });
+      // Bind signer to this vault via the daemon vault record, and prove
+      // every input VTXO is currently owned unspent by the signer.
+      const listVaults = typeof this.client.listVaults === "function" ? this.client.listVaults.bind(this.client) : undefined;
+      const addressVtxos =
+        typeof this.client.getAddressVtxos === "function" ? this.client.getAddressVtxos.bind(this.client) : undefined;
+      if (!listVaults || !addressVtxos) {
+        throw new TachiLiveError(
+          "The configured Tachi client cannot verify signer-to-vault binding or input ownership; refusing broadcast",
+          { code: "POLICY" },
+        );
+      }
+      const vaultList = (await listVaults(signer)) as { vaults?: Array<{ address?: string; user_key?: string }> };
+      const bound = (vaultList.vaults ?? []).some(
+        (v) =>
+          typeof v.address === "string" &&
+          v.address.toLowerCase() === (input.vaultRef ?? "").toLowerCase() &&
+          (!v.user_key || v.user_key.toLowerCase().endsWith(signer)),
+      );
+      if (!bound) {
+        throw new TachiLiveError(
+          "Refusing broadcast: decoded signer is not the user key of this vault in the daemon vault record",
+          { code: "PAYLOAD" },
+        );
+      }
+      const owned = (await addressVtxos(signer)) as {
+        vtxos?: Array<{ id?: string; vtxo_id?: string; spent?: boolean }>;
+      };
+      const ownedIds = new Set(
+        (owned.vtxos ?? [])
+          .filter((v) => !v.spent)
+          .map((v) => (v.id ?? v.vtxo_id ?? "").toLowerCase())
+          .filter(Boolean),
+      );
+      for (const vin of decoded.vin) {
+        if (!ownedIds.has(vin.vtxoId)) {
+          throw new TachiLiveError(
+            "Refusing broadcast: a decoded input VTXO is not owned unspent by the signer",
+            { code: "PAYLOAD" },
+          );
+        }
       }
     } catch (error) {
       if (isTachiLiveError(error)) throw error;

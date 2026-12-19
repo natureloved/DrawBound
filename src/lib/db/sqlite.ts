@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { CreditPosition, DecisionReceipt, LoanHealthProof } from "../domain/types";
+import type { CreditPosition, DecisionReceipt, LoanHealthProof, SeenTxRecord } from "../domain/types";
 import { seedDemoPosition } from "./storage";
 
 /**
@@ -63,6 +63,7 @@ export class SqliteStorageRepository {
           CREATE INDEX IF NOT EXISTS receipts_position ON receipts (position_id, seq);
           CREATE TABLE IF NOT EXISTS processed_draws (fingerprint TEXT PRIMARY KEY, json TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS proofs (digest TEXT PRIMARY KEY, json TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS seen_txs (fingerprint TEXT PRIMARY KEY, json TEXT NOT NULL);
         `);
         await this.migrateFromJson(database);
         return database;
@@ -221,6 +222,17 @@ export class SqliteStorageRepository {
     database.prepare("INSERT OR REPLACE INTO proofs (digest, json) VALUES (?, ?)").run(proof.digest, JSON.stringify(proof));
   }
 
+  async getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined> {
+    const database = await this.open();
+    const row = database.prepare("SELECT json FROM seen_txs WHERE fingerprint = ?").get(fingerprint) as { json: string } | undefined;
+    return row ? (JSON.parse(row.json) as SeenTxRecord) : undefined;
+  }
+
+  async rememberSeenTx(record: SeenTxRecord): Promise<void> {
+    const database = await this.open();
+    database.prepare("INSERT OR REPLACE INTO seen_txs (fingerprint, json) VALUES (?, ?)").run(record.fingerprint, JSON.stringify(record));
+  }
+
   // --- Reset / maintenance ---
 
   async reset(): Promise<void> {
@@ -230,6 +242,7 @@ export class SqliteStorageRepository {
       database.exec("DELETE FROM receipts");
       database.exec("DELETE FROM processed_draws");
       database.exec("DELETE FROM proofs");
+      database.exec("DELETE FROM seen_txs");
     });
     await this.seedIfEmpty(database);
   }

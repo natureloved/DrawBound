@@ -147,3 +147,32 @@ export function signOwnershipChallenge(input: {
 }): string {
   return Signer.sign(input.privateKeyWif, input.ownershipAddress, input.challengeMessage);
 }
+
+/**
+ * Is `ownershipAddress` bound to `vaultRef` by an authoritative source?
+ * Sources, in order: operator env binding, the position record pin, and
+ * (live mode only, via injected lookup) the daemon vault record listing
+ * this vault under the ownership key. A bare BIP-322 signature from an
+ * unrelated key is NOT a binding and returns false.
+ */
+export async function ownershipBoundToVault(input: {
+  vaultRef: string;
+  ownershipAddress: string;
+  envBindings?: Record<string, string>;
+  pinnedAddress?: string;
+  daemonLookup?: (ownershipAddress: string) => Promise<string[]>;
+}): Promise<boolean> {
+  const wanted = input.ownershipAddress.toLowerCase();
+  const envBound = input.envBindings?.[input.vaultRef];
+  if (envBound) return envBound.toLowerCase() === wanted;
+  if (input.pinnedAddress) return input.pinnedAddress.toLowerCase() === wanted;
+  if (input.daemonLookup) {
+    try {
+      const vaults = await input.daemonLookup(input.ownershipAddress);
+      return vaults.some((v) => v.toLowerCase() === input.vaultRef.toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}

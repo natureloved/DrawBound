@@ -49,7 +49,7 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
     });
     await addReceipt(receipt);
-    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: before });
+    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
   }
   if (current.debtUnits !== 0) {
     const receipt = createReceipt({
@@ -64,7 +64,7 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
     });
     await addReceipt(receipt);
-    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: before });
+    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
   }
 
   const txHex = typeof body.txHex === "string" && body.txHex.trim() ? body.txHex.trim() : undefined;
@@ -98,13 +98,13 @@ export async function POST(request: Request) {
       decision: "DENY",
       reason,
       receipt,
-      position: before,
+      position: current,
       ...(outcome.pendingTxHash ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
     });
   }
   const transition = outcome.transition;
 
-  const next = { ...before, state: "EXITED" as const, exitStatus: "EXITED" as const, nonce: current.nonce + 1 };
+  const next = { ...current, state: "EXITED" as const, exitStatus: "EXITED" as const, nonce: current.nonce + 1 };
   await savePosition(next);
 
   const receipt = createReceipt({

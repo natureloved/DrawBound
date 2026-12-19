@@ -36,6 +36,8 @@ export interface LiveChainClient extends NodeInfoReader {
   broadcastTxSync(tx: string): Promise<unknown>;
   decodeTransaction?(txHex: string): Promise<unknown>;
   getTransaction?(hash: string): Promise<unknown>;
+  listVaults?(user: string): Promise<unknown>;
+  getAddressVtxos?(address: string, includeSpent?: boolean): Promise<unknown>;
 }
 
 export interface LiveChainClientOptions {
@@ -60,5 +62,7 @@ export function createLiveChainClient(options: LiveChainClientOptions = {}): Liv
     decodeTransaction: async (txHex: string) => await sdk.decodeTransaction(txHex),
     broadcastTxSync: async (tx: string) => await sdk.broadcastTxSync(tx),
     getTransaction: async (hash: string) => await sdk.getTransaction(hash),
+    listVaults: async (user: string) => await sdk.listVaults(user),
+    getAddressVtxos: async (address: string, includeSpent?: boolean) => await sdk.getAddressVtxos(address, includeSpent),
   };
 }

@@ -182,3 +182,11 @@ Black-box verification against a live server (defaults, no `ALLOW_INSECURE_RESET
 - H7 idempotent retry returns the original receipt ✓
 - M9 FROZEN denies DRAW, permits REPAY/UNLOCK ✓
 - FROZEN → repay → REPAID → unlock → EXITED, debt 0 ✓
+
+
+## P0 audit fixes (19 Dec 2026)
+
+- EXITED is absorbing in the covenant and every route deny path; repay/unlock on an exited position are denied without state change.
+- BIP-322 ownership counts only when bound to the vault by `VAULT_OWNERSHIP_BINDINGS`, a pinned position record, or the daemon vault record (live mode). An unrelated-key signature fails closed for debt restore. A Taurus vault address commits to script leaves, so the user key cannot be derived from the address alone.
+- Live txHex is verified against intent before broadcast: signer, transfer type, principal amount, change to signer, value conservation, no vault-output-key output, signer bound to the vault in the daemon record, and every input VTXO owned unspent by the signer. A persisted seen-tx registry rejects reuse for a different transition context.
+- Demo positions are per visitor in fixture mode; visitors never share debt, nonce, or receipts. In live mode the demo-listed vault is a real vault with one ownership-bound position.

@@ -5,7 +5,9 @@ import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { isLiveMode } from "@/lib/tachi";
 import { createSession } from "@/lib/auth/sessions";
-import { consumeOwnershipChallenge, isP2trAddress, verifyOwnershipSignature } from "@/lib/auth/ownership";
+import { consumeOwnershipChallenge, isP2trAddress, ownershipBoundToVault, verifyOwnershipSignature } from "@/lib/auth/ownership";
+import { TachiHttpClient } from "@/lib/tachi/http-client";
+import { createHash } from "node:crypto";
 import { badRequest, forbidden, guardRateLimit, hasAdminToken, readJsonBody } from "@/app/api/_lib/http";
 import { isHex } from "@/lib/wallet/canonical";
 import { env } from "@/lib/config/env";
@@ -17,6 +19,11 @@ export const KNOWN_DEMO_VAULTS = new Set([
   "tb1pg9pp730v2mjw6833kgvmkmn7l35whpyzaxsljzyn537cjyyn3j8qtw7lsv", // TACHI_VAULT_REF demo
   "vault:taurus:signet:drawbound-demo",
 ]);
+
+/** Per-visitor demo position id: demo visitors never share a position. */
+export function demoPositionId(vaultRef: string, sessionPublicKey: string): string {
+  return `pos_demo_${createHash("sha256").update(`${vaultRef}:${sessionPublicKey}`, "utf8").digest("hex").slice(0, 32)}`;
+}
 
 export function isDemoVault(ref: string): boolean {
   if (KNOWN_DEMO_VAULTS.has(ref)) return true;
@@ -138,7 +145,13 @@ export async function POST(request: Request) {
   }
 
   // Debt-aware proof bound to this vault's position (restore-safe: reflects existing debt).
-  const positionId = positionIdForVault(vaultRef);
+  // Per-visitor demo positions are a fixture-mode concept. In live mode the
+  // demo-listed vault is a real vault: one position, ownership-bound restore.
+  const demo = isDemoVault(vaultRef) && !isLiveMode();
+  // Demo vaults are per-visitor: the position is keyed by the visitor session
+  // key, so a second visitor gets a fresh demo position and can never see or
+  // act on the first visitor debt, nonce, or receipts.
+  const positionId = demo ? demoPositionId(vaultRef, sessionPublicKey) : positionIdForVault(vaultRef);
   const existing = await getPosition(positionId);
   const modeledCollateral = isLiveMode()
     ? (lockedSats ?? 0)
@@ -197,20 +210,49 @@ export async function POST(request: Request) {
   // requires a valid BIP-322 ownership proof or an admin token.
   // Demo vaults and debt-free positions are always reconnectable so judges,
   // reviewers, and rehearsal visitors are never locked out.
+  // A BIP-322 signature alone proves control of SOME key, not of THIS vault.
+  // Ownership counts only when the address is bound to the vault by the
+  // operator env binding, the pinned position record, or (live mode) the
+  // daemon vault record. Unbound signatures fail closed for debt restore.
+  let ownershipBound = false;
+  if (ownershipVerified && ownershipAddress && !demo) {
+    ownershipBound = await ownershipBoundToVault({
+      vaultRef,
+      ownershipAddress,
+      envBindings: env.vaultOwnershipBindings(),
+      pinnedAddress: existing?.ownershipAddress,
+      daemonLookup: isLiveMode()
+        ? async (addr) => {
+            const client = new TachiHttpClient({ timeoutMs: env.liveRequestTimeoutMs() });
+            const list = await client.listVaults(addr);
+            return (list.vaults ?? []).map((v) => v.address);
+          }
+        : undefined,
+    });
+  }
+  if (ownershipVerified && !ownershipBound && !demo) {
+    // Signature valid but unbound: do not claim verified ownership.
+    ownershipVerified = false;
+  }
+
   const requiresOwnershipToRestore =
     existing &&
     existing.debtUnits > 0 &&
-    !isDemoVault(vaultRef) &&
-    !ownershipVerified &&
+    !demo &&
+    !ownershipBound &&
     !hasAdminToken(request);
 
   if (requiresOwnershipToRestore) {
     return forbidden(
-      "This vault already has an active position with debt on record; connecting to it requires a valid BIP-322 ownership proof or an admin token",
+      "This vault already has an active position with debt on record; connecting to it requires a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record) or an admin token",
     );
   }
 
-  const position = await connectVault(vaultRef, lockedSats ?? 0, liveProof);
+  const position = await connectVault(vaultRef, lockedSats ?? 0, liveProof, {
+    positionId,
+    demo,
+    ownershipAddress: ownershipBound ? ownershipAddress : undefined,
+  });
   const session = createSession({
     vaultRef,
     positionId: position.id,
@@ -226,6 +268,7 @@ export async function POST(request: Request) {
       liveReadOk,
       lockedSats: lockedSats ?? null,
       restored: Boolean(existing),
+      demo,
       ownershipVerified,
       // Honest labelling: `source` is where the health NUMBER came from, `basis` is
       // what the server actually had available. The previous expression claimed

@@ -14,6 +14,23 @@ const MAINNET_VAULT = "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusx
 
 /** A plausibly-sized serialized transaction (>= 120 hex chars, even length). */
 const REAL_TX_HEX = `02000000000101${"ab".repeat(80)}`;
+const SIGNER = "11".repeat(32);
+const INPUT_VTXO = "22".repeat(32);
+export function goodDecode(overrides: Record<string, unknown> = {}) {
+  return {
+    tx_hash: "daemonhash0000000000000000000000000000000000000000000000000000",
+    type: "transfer",
+    pubkey: SIGNER,
+    nonce: 0,
+    fee: 500,
+    vin: [{ vtxo_id: INPUT_VTXO, value_sats: 2000 }],
+    vout: [
+      { owner: SIGNER, amount: 1000 },
+      { owner: SIGNER, amount: 500 },
+    ],
+    ...overrides,
+  };
+}
 
 interface StubOptions {
   lockedSats?: number;
@@ -70,8 +87,10 @@ function stubClient(options: StubOptions = {}) {
       calls.push(`decode:${txHex.slice(0, 12)}`);
       if (options.decodeThrows) throw new Error("failed to decode transaction: input 0 sigscript: EOF");
       if (options.decodePayload !== undefined) return options.decodePayload;
-      return { tx_hash: "daemonhash0000000000000000000000000000000000000000000000000000", type: "transfer", nonce: 0, fee: 500, vin: [{}], vout: [{}, {}] };
+      return goodDecode();
     },
+    listVaults: async () => ({ vaults: [{ address: VAULT, user_key: SIGNER }] }),
+    getAddressVtxos: async () => ({ vtxos: [{ id: INPUT_VTXO, spent: false }] }),
     getTransaction: capabilities.getTransaction === false ? undefined : async () => {
       const state = commitStates[Math.min(commitIndex, commitStates.length - 1)];
       commitIndex += 1;
@@ -262,16 +281,27 @@ describe("LiveTachiAdapter", () => {
       expect(calls.filter((c) => c.startsWith("broadcast"))).toHaveLength(0);
     });
 
-    it("accepts a decode that omits vin/vout (not every daemon build reports them)", async () => {
-      const { adapter } = adapterFor({ decodePayload: { tx_hash: "h".repeat(32), fee: 500 } });
-      const result = await adapter.submitCreditTransition({
-        positionId: "pos_1",
-        action: "DRAW",
-        amount: 100,
-        txHex: REAL_TX_HEX,
-        vaultRef: VAULT,
-      });
-      expect(result.confirmed).toBe(true);
+    it("refuses a decode that omits vin/vout detail (cannot verify recipients)", async () => {
+      const { adapter, calls } = adapterFor({ decodePayload: { tx_hash: "h".repeat(32), fee: 500 } });
+      await expect(
+        adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 100, txHex: REAL_TX_HEX, vaultRef: VAULT }),
+      ).rejects.toThrow(/Refusing broadcast/);
+      expect(calls.filter((c) => c.startsWith("broadcast"))).toHaveLength(0);
+    });
+
+    it("refuses wrong principal amount, wrong change owner, and unowned input", async () => {
+      const wrongAmount = adapterFor({ decodePayload: goodDecode({ vout: [{ owner: SIGNER, amount: 900 }, { owner: SIGNER, amount: 600 }] }) });
+      await expect(
+        wrongAmount.adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 100, txHex: REAL_TX_HEX, vaultRef: VAULT }),
+      ).rejects.toThrow(/principal output/);
+      const wrongChange = adapterFor({ decodePayload: goodDecode({ vout: [{ owner: SIGNER, amount: 1000 }, { owner: "33".repeat(32), amount: 500 }] }) });
+      await expect(
+        wrongChange.adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 100, txHex: REAL_TX_HEX, vaultRef: VAULT }),
+      ).rejects.toThrow(/change outputs/);
+      const unowned = adapterFor({ decodePayload: goodDecode({ vin: [{ vtxo_id: "44".repeat(32), value_sats: 2000 }] }) });
+      await expect(
+        unowned.adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 100, txHex: REAL_TX_HEX, vaultRef: VAULT }),
+      ).rejects.toThrow(/not owned unspent/);
     });
   });
 
@@ -318,7 +348,7 @@ describe("LiveTachiAdapter", () => {
     });
 
     it("surfaces an unconfirmed broadcast with the hash and never invents one", async () => {
-      const { adapter } = adapterFor({ broadcastPayload: { result: { code: 0, log: "" } }, decodePayload: {} });
+      const { adapter } = adapterFor({ broadcastPayload: { result: { code: 0, log: "" } }, decodePayload: goodDecode({ tx_hash: "" }) });
       let caught: unknown;
       try {
         await adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 100, txHex: REAL_TX_HEX, vaultRef: VAULT });
@@ -346,7 +376,7 @@ describe("LiveTachiAdapter", () => {
     it("uses the daemon hash from the decode when the broadcast echoes none", async () => {
       const { adapter } = adapterFor({
         broadcastPayload: { result: { code: 0 } },
-        decodePayload: { tx_hash: "decodedhash", fee: 100, vin: [{}], vout: [{}] },
+        decodePayload: goodDecode({ tx_hash: "decodedhash", fee: 100, vin: [{ vtxo_id: INPUT_VTXO, value_sats: 1100 }], vout: [{ owner: SIGNER, amount: 1000 }] }),
       });
       const result = await adapter.submitCreditTransition({
         positionId: "pos_1",

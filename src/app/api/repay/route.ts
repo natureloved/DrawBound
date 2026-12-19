@@ -49,6 +49,23 @@ export async function POST(request: Request) {
   const stale = nonceConflict(nonce, current.nonce);
   if (stale) return stale;
 
+  // EXITED is terminal: repayment cannot reopen or mutate an exited position.
+  if (current.state === "EXITED") {
+    const receipt = createReceipt({
+      id: createReceiptId(),
+      positionId: current.id,
+      action: "REPAY",
+      requestedAmount: amount,
+      previousState: current.state,
+      result: "DENY",
+      reason: "Position has exited",
+      resultingState: "EXITED",
+      createdAt: new Date().toISOString(),
+    });
+    await addReceipt(receipt);
+    return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
+  }
+
   const txHex = typeof body.txHex === "string" && body.txHex.trim() ? body.txHex.trim() : undefined;
   const outcome = await submitLiveTransition({
     positionId: current.id,

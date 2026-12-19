@@ -60,7 +60,7 @@ export async function POST(request: Request) {
 
     /** Every refusal on this route: freeze, record why, return the same envelope. */
     const deny = async (reason: string, proof?: LoanHealthProof) => {
-      const next: CreditPosition = { ...current, state: "FROZEN" };
+      const next: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
       await savePosition(next);
       if (proof) await setProof(current.id, proof);
       const receipt = createReceipt({
@@ -105,7 +105,7 @@ export async function POST(request: Request) {
     }
     const decision = verifyNormalizedProof(freshProof)
       ? creditGate(current, freshProof, amount, nonce)
-      : { allowed: false, reason: "Loan-health proof failed verification", resultingState: "FROZEN" as const };
+      : { allowed: false, reason: "Loan-health proof failed verification", resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const) };
 
     if (!decision.allowed) {
       return deny(decision.reason, freshProof);
@@ -132,13 +132,13 @@ export async function POST(request: Request) {
         previousState: current.state,
         result: "DENY",
         reason: outcome.reason,
-        resultingState: "FROZEN" as const,
+        resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const),
         // The daemon hash, when one exists, is what makes the ambiguous case
         // auditable: it is the transaction to reconcile.
         transitionRef: outcome.pendingTxHash ? `satvm:live:pending:${outcome.pendingTxHash}` : undefined,
         createdAt: new Date().toISOString(),
       });
-      const next: CreditPosition = { ...current, state: "FROZEN" };
+      const next: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
       await savePosition(next);
       await addReceipt(receipt);
       if (outcome.pendingTxHash) {

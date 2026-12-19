@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { CreditPosition, DecisionReceipt, LoanHealthProof } from "../domain/types";
+import type { CreditPosition, DecisionReceipt, LoanHealthProof, SeenTxRecord } from "../domain/types";
 import { fixtureProof } from "../proofs/fixtures";
 import { env } from "../config/env";
 // Safe to import statically: sqlite.ts only loads node:sqlite lazily at first use,
@@ -33,6 +33,8 @@ export interface StorageBackend {
   getAllProcessedDraws(): Promise<Record<string, DecisionReceipt>>;
   rememberProcessedDraw(fingerprint: string, receipt: DecisionReceipt): Promise<void>;
   saveProof(proof: LoanHealthProof): Promise<void>;
+  getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined>;
+  rememberSeenTx(record: SeenTxRecord): Promise<void>;
   reset(): Promise<void>;
   flush(): Promise<void>;
   writeError(): unknown;
@@ -57,6 +59,7 @@ export interface DatabaseState {
   receipts: DecisionReceipt[];
   processedDraws: Record<string, DecisionReceipt>;
   proofs: Record<string, LoanHealthProof>;
+  seenTxs?: Record<string, SeenTxRecord>;
 }
 
 function dataDir(): string {
@@ -96,6 +99,7 @@ export class StorageRepository implements StorageBackend {
       receipts: [],
       processedDraws: {},
       proofs: {},
+      seenTxs: {},
     };
   }
 
@@ -110,6 +114,7 @@ export class StorageRepository implements StorageBackend {
           if (parsed.receipts) this.memoryState.receipts = parsed.receipts;
           if (parsed.processedDraws) this.memoryState.processedDraws = parsed.processedDraws;
           if (parsed.proofs) this.memoryState.proofs = parsed.proofs;
+          if (parsed.seenTxs) this.memoryState.seenTxs = parsed.seenTxs;
         } catch {
           // No file yet (or unreadable): persist the seeded defaults.
           await this.save();
@@ -241,6 +246,19 @@ export class StorageRepository implements StorageBackend {
     await this.persist();
   }
 
+  async getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined> {
+    await this.ensureLoaded();
+    const r = this.memoryState.seenTxs?.[fingerprint];
+    return r ? structuredClone(r) : undefined;
+  }
+
+  async rememberSeenTx(record: SeenTxRecord): Promise<void> {
+    await this.ensureLoaded();
+    this.memoryState.seenTxs = this.memoryState.seenTxs ?? {};
+    this.memoryState.seenTxs[record.fingerprint] = structuredClone(record);
+    await this.persist();
+  }
+
   // --- State Reset (admin/demo only; route is token-gated) ---
 
   async reset(): Promise<void> {
@@ -249,6 +267,7 @@ export class StorageRepository implements StorageBackend {
     this.memoryState.receipts = [];
     this.memoryState.processedDraws = {};
     this.memoryState.proofs = {};
+    this.memoryState.seenTxs = {};
     await this.persist();
   }
 }

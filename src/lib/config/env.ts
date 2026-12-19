@@ -297,6 +297,21 @@ export const env = {
   requireOwnershipProof(): boolean {
     return readBool("REQUIRE_OWNERSHIP_PROOF", false);
   },
+  /**
+   * Operator-pinned vault ownership bindings:
+   * VAULT_OWNERSHIP_BINDINGS="vaultRef=ownershipAddress,vaultRef2=ownershipAddress2".
+   * A Taurus vault address commits to script leaves, so the user key cannot be
+   * derived from the address alone; the binding must come from the operator,
+   * the daemon vault record, or an admin-pinned position record.
+   */
+  vaultOwnershipBindings(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const pair of readList("VAULT_OWNERSHIP_BINDINGS")) {
+      const eq = pair.lastIndexOf("=");
+      if (eq > 0) out[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+    }
+    return out;
+  },
   storageBackend(): "json" | "sqlite" {
     const raw = process.env.DB_BACKEND;
     if (raw === undefined || raw === "") return "json";

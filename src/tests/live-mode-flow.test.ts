@@ -93,8 +93,22 @@ vi.mock("@/lib/tachi/live-client", () => ({
     },
     decodeTransaction: async (txHex: string) => {
       daemon.calls.push(`decode:${txHex.slice(0, 8)}`);
-      return { tx_hash: daemon.broadcastHash, type: "transfer", nonce: 0, fee: 500, vin: [{}], vout: [{}, {}] };
+      const signer = "11".repeat(32);
+      return {
+        tx_hash: daemon.broadcastHash,
+        type: "transfer",
+        pubkey: signer,
+        nonce: 0,
+        fee: 500,
+        vin: [{ vtxo_id: "22".repeat(32), value_sats: 2000 }],
+        vout: [
+          { owner: signer, amount: 1000 },
+          { owner: signer, amount: 500 },
+        ],
+      };
     },
+    listVaults: async () => ({ vaults: [{ address: VAULT, user_key: "11".repeat(32) }] }),
+    getAddressVtxos: async () => ({ vtxos: [{ id: "22".repeat(32), spent: false }] }),
     broadcastTxSync: async (txHex: string) => {
       daemon.calls.push(`broadcast:${txHex.slice(0, 8)}`);
       if (daemon.broadcastCode !== 0) return { result: { code: daemon.broadcastCode, log: "nonce too low" } };

@@ -44,6 +44,10 @@ export interface CreditPosition {
   exitStatus: ExitStatus;
   drawCount: number;
   nonce: number;
+  /** BIP-322 ownership address bound to this vault (env, daemon vault record, or admin pin). */
+  ownershipAddress?: string;
+  /** True for per-visitor demo positions; never shared between visitors. */
+  demo?: boolean;
 }
 
 export type Action = "DRAW" | "REPAY" | "UNLOCK";
@@ -76,4 +80,14 @@ export interface HealthAttestationV1 {
   verifier: string;
   verifierSignature: string;
   nonce: string;
+}
+
+export interface SeenTxRecord {
+  /** SHA-256 of the normalized txHex bytes. */
+  fingerprint: string;
+  txHash?: string;
+  positionId: string;
+  action: Action;
+  amount: number;
+  createdAt: string;
 }

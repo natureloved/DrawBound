@@ -54,7 +54,13 @@ export function evaluateDraw({
   expectedNetwork = env.network(),
   expectedCovenantVersion = "drawbound-v1",
 }: CovenantInput): CovenantDecision {
-  const deny = (reason: string): CovenantDecision => ({ allowed: false, reason, resultingState: "FROZEN" });
+  // EXITED is absorbing: a denial must never move an exited position back to
+  // FROZEN (which permits repay/unlock and, via later transitions, reopening).
+  const deny = (reason: string): CovenantDecision => ({
+    allowed: false,
+    reason,
+    resultingState: position.state === "EXITED" ? "EXITED" : "FROZEN",
+  });
 
   if (position.state === "EXITED") return deny("Position has exited");
   if (requestedAmount <= 0 || !Number.isInteger(requestedAmount)) return deny("Amount must be a positive whole unit");

@@ -746,7 +746,7 @@ export default function VaultPage() {
                         disabled={connecting}
                         className="text-[var(--text-muted)] hover:text-[var(--text)] text-xs font-mono border border-[var(--border)] px-2.5 py-1.5 rounded bg-[var(--surface-2)] hover:border-[var(--border-strong)] transition-colors"
                       >
-                        Shared Demo
+                        Demo (your own position)
                       </button>
                     </div>
                   </div>

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Action, CreditPosition, DecisionReceipt, LoanHealthProof } from "./domain/types";
+import type { Action, CreditPosition, DecisionReceipt, LoanHealthProof, SeenTxRecord } from "./domain/types";
 import { calculateCreditLimit } from "./domain/covenant";
 import { fixtureProof } from "./proofs/fixtures";
 import { db, seedDemoPosition } from "./db/storage";
@@ -199,9 +199,10 @@ export async function connectVault(
   vaultRef: string,
   collateralSats: number,
   proof?: LoanHealthProof,
+  options: { positionId?: string; ownershipAddress?: string; demo?: boolean } = {},
 ): Promise<CreditPosition> {
   await ensureLoaded();
-  const id = positionIdForVault(vaultRef);
+  const id = options.positionId ?? positionIdForVault(vaultRef);
   const existing = positions.get(id);
 
   if (existing) {
@@ -218,11 +219,13 @@ export async function connectVault(
       // freezes instead of raising the limit.
       const derived = calculateCreditLimit(collateralSats);
       existing.creditLimitUnits = derived;
-      if (existing.debtUnits > derived) {
+      if (existing.debtUnits > derived && existing.state !== "EXITED") {
         existing.state = "FROZEN";
       }
     }
     if (proof) existing.latestProof = proof;
+    if (options.ownershipAddress && !existing.ownershipAddress) existing.ownershipAddress = options.ownershipAddress;
+    if (options.demo) existing.demo = true;
     await savePosition(existing);
     return structuredClone(existing);
   }
@@ -245,6 +248,8 @@ export async function connectVault(
     exitStatus: "LOCKED",
     drawCount: 0,
     nonce: 0,
+    ...(options.ownershipAddress ? { ownershipAddress: options.ownershipAddress } : {}),
+    ...(options.demo ? { demo: true } : {}),
   };
   await savePosition(fresh);
   return structuredClone(fresh);
@@ -260,4 +265,11 @@ export async function resetStore(): Promise<CreditPosition> {
   await ensureLoaded();
   const seed = positions.get("pos_demo_01") ?? seedDemoPosition();
   return structuredClone(seed);
+}
+
+export async function getSeenTx(fingerprint: string): Promise<SeenTxRecord | undefined> {
+  return db.getSeenTx(fingerprint);
+}
+export async function rememberSeenTx(record: SeenTxRecord): Promise<void> {
+  await db.rememberSeenTx(record);
 }

@@ -486,6 +486,9 @@ export function parseCommitOutcome(payload: unknown): CommitOutcome {
  * is deliberately distinct from `0` (a decoded transaction with no inputs is a
  * reason to refuse; a daemon that omits the field is not).
  */
+export interface DecodedTxInput { vtxoId: string; valueSats: number }
+export interface DecodedTxOutput { owner: string; amountSats: number }
+
 export function parseDecodedTx(payload: unknown): {
   txHash: string;
   type: string;
@@ -493,15 +496,90 @@ export function parseDecodedTx(payload: unknown): {
   feeSats: number;
   inputs?: number;
   outputs?: number;
+  /** Signer x-only pubkey hex the daemon read from the envelope. */
+  pubkey: string;
+  vin: DecodedTxInput[];
+  vout: DecodedTxOutput[];
 } {
   const record = (payload ?? {}) as Record<string, unknown>;
   const fee = record.fee ?? record.fee_sats ?? record.feeSats;
+  const vinRaw = Array.isArray(record.vin) ? record.vin : undefined;
+  const voutRaw = Array.isArray(record.vout) ? record.vout : undefined;
   return {
     txHash: str(record.tx_hash) || str(record.txHash) || str(record.hash),
     type: str(record.type),
     nonce: int(record.nonce),
     feeSats: Number.isFinite(int(fee)) ? Math.abs(int(fee)) : NaN,
-    inputs: Array.isArray(record.vin) ? record.vin.length : undefined,
-    outputs: Array.isArray(record.vout) ? record.vout.length : undefined,
+    inputs: vinRaw ? vinRaw.length : undefined,
+    outputs: voutRaw ? voutRaw.length : undefined,
+    pubkey: (str(record.pubkey) || str(record.pub_key) || str(record.signer)).toLowerCase(),
+    vin: (vinRaw ?? []).map((entry) => {
+      const r = (entry ?? {}) as Record<string, unknown>;
+      return {
+        vtxoId: (str(r.vtxo_id) || str(r.vtxoId) || str(r.id)).toLowerCase(),
+        valueSats: int(r.value_sats ?? r.valueSats ?? r.amount ?? r.value),
+      };
+    }),
+    vout: (voutRaw ?? []).map((entry) => {
+      const r = (entry ?? {}) as Record<string, unknown>;
+      return {
+        owner: (str(r.owner) || str(r.pubkey) || str(r.address)).toLowerCase(),
+        amountSats: int(r.amount ?? r.amount_sats ?? r.amountSats ?? r.value),
+      };
+    }),
   };
+}
+
+/**
+ * Verify a daemon-decoded live transition against the intent the gate
+ * approved. Fails closed: a decode that omits signer, inputs, or outputs
+ * cannot prove recipients/amounts/ownership, so it is refused.
+ * Rules: signer present; type transfer-like; value conserved
+ * (inputs = outputs + fee); no output to the vault output key (stranded);
+ * DRAW/REPAY carry exactly one principal output of amountSats and every
+ * other output (change) returns to the signer; UNLOCK pays only the signer.
+ */
+export function verifyDecodedTransition(
+  decoded: ReturnType<typeof parseDecodedTx>,
+  intent: { action: "DRAW" | "REPAY" | "UNLOCK"; amountSats: number; vaultOutputKeyHex?: string },
+): { signer: string } {
+  const fail = (reason: string): never => {
+    throw new TachiLiveError(`Refusing broadcast: ${reason}`, { code: "PAYLOAD" });
+  };
+  if (!/^[0-9a-f]{64}$/.test(decoded.pubkey)) fail("daemon decode does not name the signer x-only key");
+  const type = decoded.type.toLowerCase();
+  if (type && !type.includes("transfer")) fail(`daemon decoded type "${decoded.type}", not a transfer`);
+  if (decoded.vin.length === 0) fail("daemon decoded no inputs with ownership detail");
+  if (decoded.vout.length === 0) fail("daemon decoded no outputs with owner detail");
+  for (const input of decoded.vin) {
+    if (!/^[0-9a-f]{64}$/.test(input.vtxoId)) fail("a decoded input has no vtxo id");
+    if (!Number.isFinite(input.valueSats) || input.valueSats <= 0) fail("a decoded input has no readable value");
+  }
+  for (const output of decoded.vout) {
+    if (!/^[0-9a-f]{64}$/.test(output.owner)) fail("a decoded output has no owner x-only key");
+    if (!Number.isFinite(output.amountSats) || output.amountSats <= 0) fail("a decoded output has no readable amount");
+    if (intent.vaultOutputKeyHex && output.owner === intent.vaultOutputKeyHex.toLowerCase()) {
+      fail("an output pays the vault Taproot output key, which nobody holds; funds would be stranded");
+    }
+  }
+  if (!Number.isFinite(decoded.feeSats) || decoded.feeSats < 0) fail("daemon decode has no readable fee");
+  const inTotal = decoded.vin.reduce((s, i) => s + i.valueSats, 0);
+  const outTotal = decoded.vout.reduce((s, o) => s + o.amountSats, 0);
+  if (inTotal !== outTotal + decoded.feeSats) {
+    fail(`value is not conserved: inputs ${inTotal} != outputs ${outTotal} + fee ${decoded.feeSats}`);
+  }
+  if (intent.action === "UNLOCK") {
+    if (decoded.vout.some((o) => o.owner !== decoded.pubkey)) fail("unlock outputs must return to the signer");
+  } else {
+    if (intent.amountSats <= 0) fail("principal amount must be positive");
+    const principal = decoded.vout.filter((o) => o.amountSats === intent.amountSats);
+    if (principal.length !== 1) {
+      fail(`expected exactly one ${intent.amountSats}-sat principal output for ${intent.action}, decoded ${principal.length}`);
+    }
+    const change = decoded.vout.filter((o) => o !== principal[0]);
+    if (change.some((o) => o.owner !== decoded.pubkey)) {
+      fail("change outputs must return to the signer (borrower) key");
+    }
+  }
+  return { signer: decoded.pubkey };
 }
