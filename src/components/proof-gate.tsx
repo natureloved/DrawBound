@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { ProofSlider } from "@/components/proof-slider";
 
 /**
  * Interactive proof gate — the hero product surface.
@@ -71,33 +72,19 @@ export function ProofGate() {
             = {fmt(sats / 10)} units
           </span>
         </div>
-        <input
-          type="range"
-          min={0}
+        <ProofSlider
+          value={sats}
           max={COLLATERAL_SATS}
           step={1000}
-          value={sats}
-          onChange={(e) => setSats(Number(e.target.value))}
-          className="gate-slider"
-          aria-label="Draw amount in sats"
+          proofLimit={PROOF_LIMIT_SATS}
+          onChange={setSats}
+          ariaLabel="Draw amount in sats"
+          readout={`${fmt(sats)} sats = ${fmt(sats / 10)} units`}
+          healthPct={health}
+          minLabel="0"
+          limitLabel={`Proof limit ${fmt(PROOF_LIMIT_SATS)} sats`}
+          maxLabel={fmt(COLLATERAL_SATS)}
         />
-        <div className="gate-scale">
-          <span>0</span>
-          <span>Proof limit {fmt(PROOF_LIMIT_SATS)} sats</span>
-          <span>{fmt(COLLATERAL_SATS)}</span>
-        </div>
-        <div className="gate-healthbar" aria-hidden="true">
-          <i
-            style={{
-              width: `${health === null ? 100 : Math.min(100, health / 3)}%`,
-              background: ok ? "var(--good)" : "var(--bad)",
-            }}
-          />
-        </div>
-        <div className="gate-row">
-          <span className="gate-label">Vault health after draw</span>
-          <b className="gate-health">{health === null ? "—" : `${health}%`}</b>
-        </div>
         <p className={`gate-msg${!ok && sats > 0 ? " bad" : ""}`} role="status">
           {sats === 0
             ? "Move the slider to draw against the collateral."

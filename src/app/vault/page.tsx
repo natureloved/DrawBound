@@ -9,6 +9,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { LogoMark } from "@/components/logo-mark";
+import { ProofSlider } from "@/components/proof-slider";
 
 /**
  * Vault terminal — self-custodial session flow.
@@ -542,6 +543,7 @@ export default function VaultPage() {
     position && position.debtUnits + amountUnits > 0
       ? Math.round((position.collateralSats / ((position.debtUnits + amountUnits) * 10)) * 10000)
       : null;
+  const sliderMaxUnits = Math.max(250, Math.ceil((availableUnits * 1.25) / 10) * 10, amountUnits);
   const progress = useMemo(
     () => (position && position.creditLimitUnits > 0 ? Math.min(100, (position.debtUnits / position.creditLimitUnits) * 100) : 0),
     [position],
@@ -956,21 +958,20 @@ export default function VaultPage() {
                     </button>
                   ))}
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(availableUnits, amountUnits, 250)}
+                <ProofSlider
+                  value={amountUnits}
+                  max={sliderMaxUnits}
                   step={10}
-                  value={Math.min(amountUnits, Math.max(availableUnits, amountUnits, 250))}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="gate-slider"
-                  aria-label="Draw amount slider in credit units"
+                  proofLimit={availableUnits}
+                  onChange={(v) => setAmount(String(v))}
+                  ariaLabel="Draw amount slider in credit units"
+                  readout={`${(amountUnits * 10).toLocaleString()} sats = ${amountUnits.toLocaleString()} units`}
+                  healthPct={healthAfterBps ? healthAfterBps / 100 : null}
+                  healthFloorPct={(position?.minHealthBps ?? 12500) / 100}
+                  minLabel="0"
+                  limitLabel={`Proof limit ${availableUnits.toLocaleString()} units`}
+                  maxLabel={sliderMaxUnits.toLocaleString()}
                 />
-                <div className="gate-scale">
-                  <span>0</span>
-                  <span>Proof limit {availableUnits.toLocaleString()} units</span>
-                  <span>{Math.max(availableUnits, amountUnits, 250).toLocaleString()}</span>
-                </div>
                 <p className={`gate-msg${pastProof ? " bad" : ""}`} role="status">
                   {pastProof
                     ? `Refused by proof: ${(amountUnits * 10).toLocaleString()} sats is past the ${availableUnits.toLocaleString()}-unit limit.`
