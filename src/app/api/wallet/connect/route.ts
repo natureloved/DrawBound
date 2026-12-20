@@ -14,10 +14,10 @@ import {
   verifyOwnershipSignature,
   type OwnershipPublicKey,
 } from "@/lib/auth/ownership";
-import { verifyPossessionProof } from "@/lib/auth/possession";import { TachiHttpClient } from "@/lib/tachi/http-client";
+import { matchesRestoreKeyHash, restoreKeyHashFor, verifyPossessionProof } from "@/lib/auth/possession";import { TachiHttpClient } from "@/lib/tachi/http-client";
 import { badRequest, forbidden, guardRateLimit, withStorageErrorHandling, hasAdminToken, readJsonBody, storageUnavailable } from "@/app/api/_lib/http";
 import { isHex } from "@/lib/wallet/canonical";
-import { canonicalVaultRef } from "@/lib/wallet/address";
+import { canonicalVaultRef, isMixedCaseBech32 } from "@/lib/wallet/address";
 import { demoPositionId, isDemoVault } from "@/lib/demo";
 import { env } from "@/lib/config/env";
 
@@ -56,6 +56,11 @@ async function postHandler(request: Request) {
   const vaultRef = canonicalVaultRef(vaultRefRaw);
   if (vaultRefRaw.length <= 4 || vaultRefRaw.length > 200 || /[\u0000-\u0020\u007f]/.test(vaultRefRaw)) {
     return badRequest("Invalid vault reference");
+  }
+  // Mixed-case bech32 is invalid (BIP-173): it used to escape demo scoping
+  // and mint a separate modeled position instead of being refused.
+  if (isMixedCaseBech32(vaultRefRaw)) {
+    return badRequest("Vault reference is mixed-case bech32, which is invalid; use the all-lowercase (or all-uppercase) address");
   }
   const sessionPublicKey = typeof body.sessionPublicKey === "string" ? body.sessionPublicKey.trim().toLowerCase() : "";
   if (!isHex(sessionPublicKey, 32)) {
@@ -189,6 +194,14 @@ async function postHandler(request: Request) {
     : lockedSats && lockedSats > 0
       ? lockedSats
       : (existing?.collateralSats ?? 5000);
+  // Honest collateral provenance (P1-5): fixture mode substituting modeled
+  // sats (including a live read that confirmed ZERO locked sats) is
+  // "modeled", never "live-chain-read", however healthy the read was.
+  const collateralBasis = env.hatOracleUrl()
+    ? ("oracle-attestation" as const)
+    : isLiveMode() || (liveReadOk && (lockedSats ?? 0) > 0)
+      ? ("live-chain-read" as const)
+      : ("modeled" as const);
   let liveProof;
   try {
     liveProof = await fetchLiveLoanHealthProof({
@@ -285,15 +298,22 @@ async function postHandler(request: Request) {
             "(VAULT_OWNERSHIP_BINDINGS, a pinned position record, or the daemon vault record via ownershipPublicKey)",
         );
       }
+      // Restore credential pinned on first connect / ALLOW draw: the same
+      // browser session key, proven by the possession proof above, restores
+      // its own indebted position after a reload. A stranger's key does not
+      // match the pin and stays 403. (REQUIRE_OWNERSHIP_PROOF above still
+      // demands a bound BIP-322 proof when the operator enabled it.)
+      const restoreKeyMatches = !demo && matchesRestoreKeyHash(current?.restoreKeyHash, sessionPublicKey);
       const requiresOwnershipToRestore =
         current &&
         current.debtUnits > 0 &&
         !demo &&
         !ownershipBound &&
+        !restoreKeyMatches &&
         !hasAdminToken(request);
       if (requiresOwnershipToRestore) {
         return forbidden(
-          "This vault already has an active position with debt on record; connecting to it requires a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record) or an admin token",
+          "This vault already has an active position with debt on record; connecting to it requires the pinned restore session key, a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record), or an admin token",
         );
       }
       const position = await connectVault(vaultRef, lockedSats ?? 0, liveProof, {
@@ -301,6 +321,12 @@ async function postHandler(request: Request) {
         demo,
         sessionPublicKey,
         ownershipAddress: ownershipBound ? ownershipAddress : undefined,
+        // Pin on first connect; a bound ownership proof may rotate the pin
+        // to the owner's new browser key. Demo positions are per-visitor
+        // already and need no restore pin.
+        restoreKeyHash: demo ? undefined : restoreKeyHashFor(sessionPublicKey),
+        rotateRestoreKey: ownershipBound,
+        collateralBasis,
       });
       const session = createSession({
         vaultRef,
@@ -319,11 +345,10 @@ async function postHandler(request: Request) {
           demo,
           ownershipVerified,
           proofSource: liveProof.source ?? "unsigned",
-          proofBasis: env.hatOracleUrl()
-            ? "oracle-attestation"
-            : liveReadOk
-              ? "live-chain-read"
-              : "modeled-collateral",
+          collateralBasis,
+          // Modeled collateral is labeled modeled even when the chain read
+          // itself succeeded (it confirmed zero locked sats).
+          proofBasis: collateralBasis === "modeled" ? "modeled-collateral" : collateralBasis,
           position,
           sessionToken: session.token,
           sessionExpiresAt: new Date(session.expiresAt).toISOString(),

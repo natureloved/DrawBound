@@ -38,10 +38,10 @@ export function ProofGate() {
             <span>Taurus · Tachi signet · illustrative</span>
           </div>
         </div>
-        <span className={`gate-pill${ok ? "" : " bad"}`}>{ok ? "Proof verified" : "Past proof limit"}</span>
+        <span className={`gate-pill${ok ? "" : " bad"}`}>{ok ? "Within max drawable" : "Past max drawable"}</span>
       </div>
 
-      <div className="gate-label">Available to draw</div>
+      <div className="gate-label">Max drawable at 125% health</div>
       <div className="gate-big">
         {fmt(PROOF_LIMIT_SATS)} <small>sats</small>
       </div>
@@ -64,7 +64,7 @@ export function ProofGate() {
       <div className="gate-controls">
         <div className="gate-row">
           <span className="gate-label">Draw amount</span>
-          <span className={`gate-pill${ok ? "" : " bad"}`}>{ok ? "Within proof" : "Refused"}</span>
+          <span className={`gate-pill${ok ? "" : " bad"}`}>{ok ? "Within max drawable" : "Refused"}</span>
         </div>
         <div className="gate-amt">
           {fmt(sats)} sats{" "}
@@ -82,14 +82,14 @@ export function ProofGate() {
           readout={`${fmt(sats)} sats = ${fmt(sats / 10)} units`}
           healthPct={health}
           minLabel="0"
-          limitLabel={`Proof limit ${fmt(PROOF_LIMIT_SATS)} sats`}
+          limitLabel={`Max drawable at 125% health: ${fmt(PROOF_LIMIT_SATS)} sats`}
           maxLabel={fmt(COLLATERAL_SATS)}
         />
         <p className={`gate-msg${!ok && sats > 0 ? " bad" : ""}`} role="status">
           {sats === 0
             ? "Move the slider to draw against the collateral."
             : ok
-              ? "Within proof. This draw can settle."
+              ? "Within max drawable. This amount passes the gate."
               : "Refused. Health would fall below the 125% floor."}
         </p>
         {ok ? (

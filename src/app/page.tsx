@@ -26,7 +26,7 @@ import { ProofGate } from "@/components/proof-gate";
 const MARQUEE_ITEMS = [
   "Covenant-enforced limits",
   "Self-custody, always",
-  "Signed health proofs",
+  "Proof-gated draws",
   "Freeze, never forced liquidation",
   "Tachi signet",
 ];
@@ -79,7 +79,7 @@ export default function Home() {
                 transition={reduced ? { duration: 0.25 } : { ...SPRING, delay: 0 }}
               >
                 <span className="pulse-dot" />
-                Live on Tachi signet · Self-custodial
+                Tachi signet prototype · fixture demo by default
               </motion.div>
 
               <Headline reduced={reduced} />
@@ -91,7 +91,9 @@ export default function Home() {
                 transition={reduced ? { duration: 0.3, delay: 0.1 } : { ...SPRING, delay: 0.3 }}
               >
                 DrawBound turns locked bitcoin into a disciplined credit line. Every draw is checked against a
-                signed health proof — the limit is arithmetic, not a policy. The proof decides. We just show the maths.
+                loan-health proof (signed by an allowlisted oracle in strict mode) — the limit is arithmetic, not a
+                policy. The public terminal runs in fixture mode: rehearsal first, live signet only when an operator
+                arms it.
               </motion.p>
 
               <motion.div
@@ -127,7 +129,7 @@ export default function Home() {
                 <div className="flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-2 text-xs sm:text-sm font-mono text-[var(--text-muted)]">
                   <span className="flex items-center gap-1.5 whitespace-nowrap">
                     <span className="font-semibold text-sm sm:text-base text-[var(--text)]">125%</span>
-                    <span>Health floor, enforced</span>
+                    <span>Health floor, covenant-checked</span>
                   </span>
                   <span className="text-[var(--border)] text-sm select-none">•</span>
                   <span className="flex items-center gap-1.5 whitespace-nowrap">
@@ -136,8 +138,8 @@ export default function Home() {
                   </span>
                   <span className="text-[var(--border)] text-sm select-none">•</span>
                   <span className="flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="font-semibold text-sm sm:text-base text-[var(--text)]">Seconds</span>
-                    <span>Proof to settlement</span>
+                    <span className="font-semibold text-sm sm:text-base text-[var(--text)]">Signet</span>
+                    <span>Test network, fixture-first</span>
                   </span>
                 </div>
               </motion.div>
@@ -229,7 +231,7 @@ export default function Home() {
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="w-1.5 h-1.5 rounded-full bg-[var(--proof)]" />
-                    <span className="text-[var(--text-muted)]">No rehypothecation, ever</span>
+                    <span className="text-[var(--text-muted)]">Collateral is not re-pledged by this app</span>
                   </div>
                 </div>
               </div>
@@ -268,8 +270,8 @@ export default function Home() {
               </div>
               <h3 className="font-display text-xl font-medium mb-2">Lock</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Deposit native BTC into a non-custodial vault on Bitcoin L1. The collateral never leaves mainchain; it is
-                never wrapped, never bridged.
+                Lock native BTC in a Taurus vault (signet in this prototype). The collateral is not wrapped or bridged
+                by DrawBound.
               </p>
             </div>
 
@@ -286,8 +288,8 @@ export default function Home() {
               </div>
               <h3 className="font-display text-xl font-medium mb-2">Prove</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                A cryptographic attestation of the vault state is generated and broadcast. The proof binds the collateral to
-                a specific moment in Bitcoin history.
+                A loan-health proof is derived from the vault read at connect and at each transition — signed by an
+                allowlisted oracle key in strict mode, server-derived (and labelled as such) otherwise.
               </p>
             </div>
 
@@ -303,8 +305,8 @@ export default function Home() {
               </div>
               <h3 className="font-display text-xl font-medium mb-2">Draw</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Credit is issued on the execution layer, but only up to the bound defined by the live proof. Draw attempts
-                beyond the bound are rejected at the protocol level.
+                Credit is drawn only up to the max drawable at the health floor. Draw attempts beyond it are refused by
+                the covenant gate before anything is signed or broadcast.
               </p>
             </div>
 
@@ -321,8 +323,8 @@ export default function Home() {
               </div>
               <h3 className="font-display text-xl font-medium mb-2">Settle</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Repay, rebalance, or close. Proof refreshes on every state transition, reconciling outstanding credit against
-                current collateral continuously on-chain.
+                Repay (in full or in part), then unlock. The proof is refreshed at connect and on demand, and each
+                transition is reconciled against the latest vault read — not continuously on-chain.
               </p>
             </div>
           </div>
@@ -421,49 +423,43 @@ export default function Home() {
                     <div className="w-2.5 h-2.5 rounded-full bg-[var(--proof)]" />
                   </div>
                 </div>
-                <div className="code-block p-4 sm:p-5 overflow-x-auto" tabIndex={0} aria-label="Covenant draw gate logic, illustrative code">
+                <div className="code-block p-4 sm:p-5 overflow-x-auto" tabIndex={0} aria-label="Covenant draw gate logic, simplified TypeScript sketch">
                   <pre style={{ margin: 0, whiteSpace: "pre" }}>
-                    <span className="code-comment">{"// DrawBound issuance: proof is the bound"}</span>
+                    <span className="code-comment">{"// Simplified sketch of src/lib/domain/covenant.ts"}</span>
                     {"\n"}
-                    <span className="code-keyword">function</span> <span className="code-fn">draw</span>(uint256 amount){" "}
-                    <span className="code-keyword">external</span> {"{"}
-                    {"\n"}    Proof.<span className="code-fn">Attestation</span> memory att = proof.
-                    <span className="code-fn">current</span>();
-                    {"\n"}    {"\n"}    <span className="code-comment">{"// proof must be live: stale proof halts issuance"}</span>
-                    {"\n"}    <span className="code-keyword">require</span>(
-                    {"\n"}        block.timestamp - att.timestamp <span className="code-keyword">&lt;</span>{" "}
-                    <span className="code-number">FRESHNESS</span>,
-                    {"\n"}        <span className="code-string">&quot;proof stale&quot;</span>
-                    {"\n"}    );
-                    {"\n"}    {"\n"}    <span className="code-comment">{"// the bound: credit cannot exceed verified collateral"}</span>
-                    {"\n"}    uint256 bound = (att.collateral <span className="code-keyword">*</span> LTV) /{" "}
-                    <span className="code-number">BASIS</span>;
-                    {"\n"}    uint256 projected = positions[msg.sender].drawn <span className="code-keyword">+</span> amount;
-                    {"\n"}    {"\n"}    <span className="code-keyword">require</span>(
-                    {"\n"}        projected <span className="code-keyword">&lt;=</span> bound,
-                    {"\n"}        <span className="code-string">&quot;credit cannot outrun proof&quot;</span>
-                    {"\n"}    );
-                    {"\n"}    {"\n"}    positions[msg.sender].drawn = projected;
-                    {"\n"}    emit <span className="code-fn">Drawn</span>(msg.sender, amount, bound);
+                    <span className="code-keyword">function</span> <span className="code-fn">maxDrawUnits</span>(position) {"{"}
+                    {"\n"}  <span className="code-comment">{"// health cap: floor(collateral / (1.25 * satsPerUnit))"}</span>
+                    {"\n"}  <span className="code-keyword">const</span> healthCap = Math.<span className="code-fn">floor</span>(
+                    {"\n"}    (position.collateralSats * <span className="code-number">10000</span>) /
+                    {"\n"}      (position.minHealthBps * satsPerUnit),
+                    {"\n"}  );
+                    {"\n"}  <span className="code-keyword">const</span> ceiling = Math.<span className="code-fn">min</span>(position.creditLimitUnits, healthCap);
+                    {"\n"}  <span className="code-keyword">return</span> Math.<span className="code-fn">max</span>(<span className="code-number">0</span>, ceiling - position.debtUnits);
                     {"\n"}
                     {"}"}
+                    {"\n"}
+                    {"\n"}
+                    <span className="code-comment">{"// a draw above maxDrawUnits is refused (DENY),"}</span>
+                    {"\n"}
+                    <span className="code-comment">{"// and a stale or unverified proof refuses too."}</span>
                   </pre>
                 </div>
                 <p className="mt-3 text-xs font-mono text-[var(--text-dim)]">
-                  Illustrative Solidity sketch — the enforced gate is TypeScript in src/lib/domain/covenant.ts.
+                  Simplified TypeScript sketch — the enforced gate is evaluateDraw/maxDrawUnits in
+                  src/lib/domain/covenant.ts. There is no deployed Solidity contract.
                 </p>
                 <div className="mt-5 pt-5 border-t border-[var(--border-soft)] grid grid-cols-3 gap-4 text-center">
                   <div>
-                    <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Freshness</div>
-                    <div className="font-display text-lg text-[var(--gold)]">~6s</div>
+                    <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Proof TTL</div>
+                    <div className="font-display text-lg text-[var(--gold)]">≤5 min</div>
                   </div>
                   <div>
-                    <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Settlement</div>
-                    <div className="font-display text-lg text-[var(--proof)]">L1</div>
+                    <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Network</div>
+                    <div className="font-display text-lg text-[var(--proof)]">Signet</div>
                   </div>
                   <div>
-                    <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Custodians</div>
-                    <div className="font-display text-lg text-[var(--cool)]">0</div>
+                    <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Mode</div>
+                    <div className="font-display text-lg text-[var(--cool)]">Fixture-first</div>
                   </div>
                 </div>
               </div>
@@ -509,8 +505,8 @@ export default function Home() {
               </div>
               <h3 className="font-display text-xl font-medium mb-3">Proof-bounded</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                The credit ceiling is not a parameter, it is a function of the live proof. Issuance beyond the bound is
-                structurally impossible.
+                The credit ceiling is a function of collateral, debt and the health floor. Draws beyond the max
+                drawable are refused by the covenant gate — a server-side check, not Bitcoin-script enforcement.
               </p>
             </div>
 
@@ -536,10 +532,10 @@ export default function Home() {
                   <path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" />
                 </svg>
               </div>
-              <h3 className="font-display text-xl font-medium mb-3">Real-time attestation</h3>
+              <h3 className="font-display text-xl font-medium mb-3">Freshness-bounded proofs</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Proofs refresh continuously as Bitcoin blocks confirm. The bound tracks collateral in real time with zero
-                snapshots or stale state.
+                Proofs are refreshed at connect and on demand, carry a short expiry, and a stale proof refuses the
+                draw. They are not a continuous on-chain feed.
               </p>
             </div>
 
@@ -551,8 +547,8 @@ export default function Home() {
               </div>
               <h3 className="font-display text-xl font-medium mb-3">Non-rehypothecatable</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Collateral cannot be lent, re-pledged, or re-used. The vault is a one-way function: BTC in, proof out,
-                credit drawn with nothing in between.
+                This app does not lend, re-pledge or re-use your collateral. What the vault script itself permits is
+                the Taurus vault&apos;s guarantee, not DrawBound&apos;s.
               </p>
             </div>
 
@@ -643,8 +639,8 @@ export default function Home() {
                   </div>
                   <h3 className="font-display text-2xl font-medium mb-3">Proof layer</h3>
                   <p className="text-sm text-[var(--text-muted)] mb-5 leading-relaxed">
-                    Generates and broadcasts cryptographic attestations of vault state. The bound is computed here; the
-                    execution layer consumes it.
+                    Derives loan-health proofs from vault reads (oracle-signed in strict mode). The bound is computed
+                    here; the execution layer consumes it.
                   </p>
                   <div className="flex flex-wrap gap-2 justify-center lg:justify-start">
                     <span className="text-[11px] font-mono px-2 py-1 rounded bg-[var(--surface-2)] text-[var(--text-dim)] border border-[var(--border-soft)]">
@@ -730,7 +726,8 @@ export default function Home() {
             cannot outrun its backing.
           </h2>
           <p className="reveal text-[var(--text-muted)] text-lg lg:text-xl font-light max-w-2xl mx-auto mb-10 leading-relaxed">
-            DrawBound is open-source and in active development. Read the spec, audit the mechanism, or launch the live terminal.
+            DrawBound is open-source and in active development. Read the spec, audit the mechanism, or open the
+            fixture terminal.
           </p>
 
           <div className="reveal flex flex-wrap items-center justify-center gap-4">
@@ -738,7 +735,7 @@ export default function Home() {
               href="/vault"
               className="btn-primary inline-flex items-center gap-2.5 px-7 py-3.5 rounded-lg text-sm font-semibold"
             >
-              Launch Vault Terminal
+              Open Vault Terminal (fixture)
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M5 12h14M13 5l7 7-7 7" />
               </svg>

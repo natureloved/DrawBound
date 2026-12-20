@@ -139,7 +139,7 @@ describe("authenticated API flow (fixture mode)", () => {
     expect(stale.status).toBe(409);
 
     // Health proof is debt-aware: 5000 sats vs 1000 sats obligation = 500%.
-    const proofs = await call(proofsPost, req("/api/proofs", { token: signer.token, body: { live: false, kind: "healthy" } }));
+    const proofs = await call(proofsPost, req("/api/proofs", { token: signer.token, body: { live: false } }));
     expect(proofs.status).toBe(200);
 
     // REPAY all at nonce 1 -> REPAID/AVAILABLE

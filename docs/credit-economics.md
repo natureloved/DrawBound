@@ -1,6 +1,6 @@
 # Credit Economics — Decision Record
 
-Status as of 2026-09-13. Items marked **DECIDED** are implemented and configurable; items marked **OPEN** need a product decision before any real-value launch. Nothing here is financial advice; DrawBound is a testnet demonstrator.
+Status as of 2026-12-20 (first recorded 2026-09-13). Items marked **DECIDED** are implemented and configurable; items marked **OPEN** need a product decision before any real-value launch. Nothing here is financial advice; DrawBound is a testnet demonstrator.
 
 ## 1. What a credit unit is worth — DECIDED
 
@@ -16,7 +16,7 @@ The recommended v0.3 stance is a **single-operator treasury**:
 
 - Drawbound is the credit gate and the ledger of record (positions, receipts); it is **not** a pool. There is no lender matching, no shared liquidity.
 - In fixture mode, drawn "credit" is bookkeeping only — nothing is transferred.
-- In live mode, the economic transfer happens in the operator-built Taurus transaction (the signed txHex DrawBound broadcasts). The operator IS the counterparty: you fund the draw out of your own treasury, you receive the repayment tx the borrower signs.
+- In live mode today, the recorded draws are borrower self-transfers: the draw and change pay the borrower's own x-only key out of the borrower's unlocked VTXO while the locked VTXO stands as collateral. No lender funds move on a draw. Repay is the only leg that pays a distinct party (`LENDER_XONLY_PUBKEY`). Until a lender-funded draw is built and recorded, this is a proof-gated spend covenant over the borrower's own sats, not credit — do not describe it as lending. The operator-built Taurus transaction (signed txHex, pasted into the terminal) is also the only signing path; there is no browser signing yet.
 - `ALLOWED_RECIPIENTS` is reserved for a future draw-destination allowlist (draws paying out to pre-approved addresses) and is intentionally not enforced yet.
 - Principal recipients ARE enforced pre-broadcast: DRAW principal must pay the borrower x-only key, and REPAY principal must pay the lender/treasury key named by `LENDER_XONLY_PUBKEY` (never the borrower signer, never the vault Taproot output key). Live repayment fails closed until that key is configured, so debt cannot extinguish via repay-to-self.
 - The draw ceiling is the tighter of the nominal credit limit and the post-draw health cap: at 5,000 sats collateral, 10 sats/unit and the 125% floor, max debt is 400 units, not the 500-unit credit limit (which would be 100% LTV).

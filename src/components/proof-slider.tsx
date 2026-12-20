@@ -28,8 +28,9 @@ export type ProofSliderProps = {
   readout: string;
   /** Health after draw in percent; null hides the gauge needle value. */
   healthPct: number | null;
-  /** Health floor in percent (125). */
-  healthFloorPct?: number;
+  /** Health floor in percent (125); null = unknown (not connected), shown as —. */
+  healthFloorPct?: number | null;
+  disabled?: boolean;
   /** Scale labels under the track. */
   minLabel: string;
   limitLabel: string;
@@ -48,6 +49,7 @@ export function ProofSlider({
   readout,
   healthPct,
   healthFloorPct = 125,
+  disabled = false,
   minLabel,
   limitLabel,
   maxLabel,
@@ -76,13 +78,13 @@ export function ProofSlider({
   // Health gauge: semicircle, needle angle maps 300%+ (far left, safe) to
   // 80% (far right, deep past floor). Floor tick at 125%.
   const gaugePct = healthPct === null ? 0 : clamp((300 - healthPct) / (300 - 80), 0, 1);
-  const floorPct = clamp((300 - healthFloorPct) / (300 - 80), 0, 1);
+  const floorPct = healthFloorPct === null ? 0 : clamp((300 - healthFloorPct) / (300 - 80), 0, 1);
   const needleAngle = -90 + gaugePct * 180;
   const floorAngle = -90 + floorPct * 180;
   const arcLen = Math.PI * 34;
 
   return (
-    <div className={`pslider${past ? " past" : ""}${dragging ? " dragging" : ""}`}>
+    <div className={`pslider${past && !disabled ? " past" : ""}${dragging ? " dragging" : ""}${disabled ? " opacity-50" : ""}`}>
       <div className="pslider-top">
         <div
           className="pslider-bubble"
@@ -103,9 +105,11 @@ export function ProofSlider({
               strokeDasharray={`${arcLen * gaugePct} ${arcLen}`}
               className="pslider-gauge-arc"
             />
-            <g transform={`rotate(${floorAngle} 42 44)`}>
-              <line x1="42" y1="6" x2="42" y2="14" stroke="var(--bad)" strokeWidth="2.5" />
-            </g>
+            {healthFloorPct !== null && (
+              <g transform={`rotate(${floorAngle} 42 44)`}>
+                <line x1="42" y1="6" x2="42" y2="14" stroke="var(--bad)" strokeWidth="2.5" />
+              </g>
+            )}
             <g style={{ transform: `rotate(${needleAngle}deg)`, transformOrigin: "42px 44px" }} className="pslider-needle">
               <line x1="42" y1="44" x2="42" y2="16" stroke="var(--text)" strokeWidth="2.5" strokeLinecap="round" />
             </g>
@@ -113,7 +117,7 @@ export function ProofSlider({
           </svg>
           <div className="pslider-gauge-label">
             <b>{healthPct === null ? "—" : `${Math.round(healthPct)}%`}</b>
-            <span>health · floor {healthFloorPct}%</span>
+            <span>health · floor {healthFloorPct === null ? "—" : `${healthFloorPct}%`}</span>
           </div>
         </div>
       </div>
@@ -126,7 +130,7 @@ export function ProofSlider({
             <i key={i} className="pslider-tick" style={{ left: `${(i + 1) * 10}%` }} />
           ))}
           <div className="pslider-bound" style={{ left: `${limitPct}%` }}>
-            <span className="pslider-bound-flag" style={{ transform: `translateX(${limitPct < 15 ? "0%" : limitPct > 85 ? "-100%" : "-50%"})` }}>PROOF LIMIT</span>
+            <span className="pslider-bound-flag" style={{ transform: `translateX(${limitPct < 15 ? "0%" : limitPct > 85 ? "-100%" : "-50%"})` }}>MAX DRAWABLE</span>
           </div>
           <div className="pslider-thumb" style={{ left: `${pct}%` }}>
             <i />
@@ -140,13 +144,14 @@ export function ProofSlider({
           max={safeMax}
           step={step}
           value={clamp(value, 0, safeMax)}
+          disabled={disabled}
           onChange={(e) => handle(Number(e.target.value))}
           onPointerDown={() => setDragging(true)}
           onPointerUp={() => setDragging(false)}
           onBlur={() => setDragging(false)}
           className="pslider-input"
           aria-label={ariaLabel}
-          aria-valuetext={`${readout}${past ? ", past proof limit, refused" : ", within proof"}`}
+          aria-valuetext={`${readout}${disabled ? ", disabled, connect a vault first" : past ? ", past max drawable, refused" : ", within max drawable"}`}
         />
       </div>
 

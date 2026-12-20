@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalVaultRef } from "@/lib/wallet/address";
+import { canonicalVaultRef } from "../wallet/address";
 
 /**
  * Typed, validated environment configuration.
@@ -34,7 +34,6 @@ const envSchema = z.object({
   PROOF_MODE: modeSchema("fixture"),
   TACHI_NETWORK: z.enum(["signet", "regtest", "mainnet"]).default("signet"),
   TACHI_BASE_URL: z.union([z.url(), z.literal("")]).default(""),
-  TACHI_RPC_URL: z.union([z.url(), z.literal("")]).default(""),
   // Chain id the daemon must advertise (e.g. "tachi-signet-1"). Empty means
   // "derive from TACHI_NETWORK", which is defined for signet/regtest only.
   TACHI_EXPECTED_CHAIN_ID: z.string().max(120).default(""),
@@ -147,12 +146,19 @@ export function validatePolicy(source: NodeJS.ProcessEnv = process.env): void {
     );
   }
 
+  // Live health must be externally verifiable end to end: an oracle that
+  // signs (URL + auth token, enforced above) AND the relay allowlist that
+  // pins which signer is trusted. Relay keys alone turn on strict proofs
+  // that no server-derived proof can satisfy, so connect always fails while
+  // readiness used to say ready; an oracle alone signs with a key nobody
+  // allowlisted. Either half alone is a boot error in live mode.
   const hasAllowlist = Boolean(source.PROOF_RELAY_PUBLIC_KEYS?.trim());
-  if (!hasOracle && !hasAllowlist) {
+  if (!hasOracle || !hasAllowlist) {
     invalid(
       "LIVE_TACHI_ENABLED",
-      "live mode requires externally verifiable health: set HAT_ORACLE_URL or PROOF_RELAY_PUBLIC_KEYS " +
-        "(otherwise the gate can only self-attest health and broadcast on it)",
+      "live mode requires HAT_ORACLE_URL with HAT_ORACLE_AUTH_TOKEN and PROOF_RELAY_PUBLIC_KEYS together: " +
+        "relay keys without a signing oracle reject every proof at connect, and an oracle without " +
+        "allowlisted relay keys is an unpinned signer",
     );
   }
 

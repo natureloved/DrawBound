@@ -1,0 +1,18 @@
+{
+  // Compiles the standalone HAT oracle (scripts/hat-oracle.ts + its lib graph)
+  // to plain CommonJS so the production image can run it with `node` alone:
+  // tsx is a devDependency and is not present in the runner stage.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["esnext"],
+    "skipLibCheck": true,
+    "strict": true,
+    "esModuleInterop": true,
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": "dist-oracle",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "files": ["scripts/hat-oracle.ts"]
+}

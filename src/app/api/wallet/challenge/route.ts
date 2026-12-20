@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { issueOwnershipChallenge } from "@/lib/auth/ownership";
 import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { badRequest, guardRateLimit, readJsonBody } from "@/app/api/_lib/http";
-import { canonicalVaultRef } from "@/lib/wallet/address";
+import { canonicalVaultRef, isMixedCaseBech32 } from "@/lib/wallet/address";
 import { isHex } from "@/lib/wallet/canonical";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +27,9 @@ export async function POST(request: Request) {
   const vaultRefRaw = typeof body.vaultRef === "string" ? body.vaultRef.trim() : "";
   if (vaultRefRaw.length <= 4 || vaultRefRaw.length > 200 || /[\u0000-\u0020\u007f]/.test(vaultRefRaw)) {
     return badRequest("Invalid vault reference");
+  }
+  if (isMixedCaseBech32(vaultRefRaw)) {
+    return badRequest("Vault reference is mixed-case bech32, which is invalid; use the all-lowercase (or all-uppercase) address");
   }
   const vaultRef = canonicalVaultRef(vaultRefRaw);
 

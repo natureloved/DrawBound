@@ -1,6 +1,8 @@
 # DrawBound
 
-DrawBound is a self-custodial native-BTC credit protocol for testnet. BTC collateral is represented by a TAURUS vault reference; a fresh HAT/RIP-shaped loan-health proof is the covenant that authorizes a SatVM credit transition. Unhealthy or stale evidence freezes new draws, while repayment and the documented unilateral exit path remain available.
+DrawBound is a proof-gated native-BTC spend covenant for Tachi signet — a testnet demonstrator, not a lending product. BTC collateral is represented by a TAURUS vault reference; a fresh HAT/RIP-shaped loan-health proof is the covenant that authorizes a SatVM transition. Unhealthy or stale evidence freezes new draws, while repayment and the documented unilateral exit path remain available.
+
+Honest status (2026-12-20): the public deployment runs in **fixture mode** (simulated transitions, modeled collateral) — see "Going live" in [docs/deployment.md](docs/deployment.md) for blockers B1–B7. Live signet draws and a collateral lock are recorded in [docs/tachi-integration.md](docs/tachi-integration.md), but they were **operator-signed from the command line** (no browser signing yet), the draw leg is a **borrower self-transfer** (no lender funds move; only repay pays a distinct lender key), and **no live repay or live unlock has been recorded**. Do not describe the current system as credit, and do not point it at mainnet.
 
 ## Quickstart
 
@@ -159,5 +161,6 @@ All writes are awaited before a decision is returned, write errors surface as fa
 - [docs/tachi-integration.md](docs/tachi-integration.md) — SDK/Taurus integration record and live-write procedure
 - [docs/threat-model.md](docs/threat-model.md) — trust assumptions and what the gates do (and do not) prove
 - [docs/demo-script.md](docs/demo-script.md) — short demo flow
+- [docs/spikes-2026-12-20.md](docs/spikes-2026-12-20.md) — browser-signing, locked-unlock and EVM feasibility spikes (read-only, no broadcast)
 
 The TypeScript SDK (`@tachibtc/tachi-sdk-ts@0.2.1`) and Taurus packages (`@tachibtc/taurus-vault-core@0.3.4`, `@tachibtc/taurus-wallet-aggregator@0.4.5`) are pinned from public npm. Read-only inventory spikes: `corepack pnpm spike:tachi` / `spike:taurus`. Mainnet writes are disabled by default; never commit keys.

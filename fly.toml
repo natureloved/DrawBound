@@ -14,6 +14,14 @@ primary_region = "iad"
   # client IP (Fly-Client-IP / X-Forwarded-For) instead of one shared bucket.
   TRUSTED_PROXY_HOPS = "1"
   NODE_ENV = "production"
+  # FIXTURE MODE IS DELIBERATE HERE, not an oversight: a fresh `fly deploy`
+  # must never arm a broadcast. APP_MODE does not select the adapter at all;
+  # live mode needs LIVE_TACHI_ENABLED=true AND PROOF_MODE=live, a proof
+  # anchor (HAT_ORACLE_URL+HAT_ORACLE_AUTH_TOKEN or PROOF_RELAY_PUBLIC_KEYS
+  # with a running oracle), a funded/allowlisted vault, LENDER_XONLY_PUBKEY
+  # for repay, and KILL_SWITCH=false last. See "Going live" in
+  # docs/deployment.md (blockers B1-B7). Secrets go in `fly secrets`, never
+  # in this file.
   APP_MODE = "fixture"
   PROOF_MODE = "fixture"
   LIVE_TACHI_ENABLED = "false"

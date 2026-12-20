@@ -32,6 +32,10 @@ export interface LoanHealthProof {
   oraclePubkey?: string;
 }
 
+/** How the collateral number sizing a position was obtained. "modeled" is a
+ * rehearsal substitute and must never be reported as a chain read. */
+export type CollateralBasis = "modeled" | "live-chain-read" | "oracle-attestation";
+
 export interface CreditPosition {
   id: string;
   vaultRef: string;
@@ -46,6 +50,17 @@ export interface CreditPosition {
   nonce: number;
   /** BIP-322 ownership address bound to this vault (env, daemon vault record, or admin pin). */
   ownershipAddress?: string;
+  /**
+   * SHA-256 of the session public key pinned on first connect (re-pinned to
+   * the drawing session on an ALLOW draw, rotated only by a bound ownership
+   * proof). Presenting that key with a fresh possession proof restores an
+   * indebted position after a reload without an admin token. Only the hash
+   * is stored, so a position read never hands out the restore key itself;
+   * possession of the private key is still proven at connect.
+   */
+  restoreKeyHash?: string;
+  /** Provenance of collateralSats; "modeled" must be labeled as such. */
+  collateralBasis?: CollateralBasis;
   /** True for per-visitor demo positions; never shared between visitors. */
   demo?: boolean;
 }
@@ -65,6 +80,15 @@ export interface DecisionReceipt {
   transitionRef?: string;
   createdAt: string;
   receiptDigest: string;
+  /**
+   * HMAC-SHA256 over the receipt digest, keyed by SESSION_SECRET, present
+   * whenever that secret is configured (always in production). The bare
+   * digest only proves internal consistency; the MAC proves this server
+   * issued the receipt. Absent in secret-less local fixture runs, where
+   * receipts must not be described as signed.
+   */
+  receiptMac?: string;
+  receiptMacAlg?: "HMAC-SHA256";
 }
 
 export interface HealthAttestationV1 {

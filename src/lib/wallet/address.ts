@@ -22,6 +22,16 @@
 // not depend on whether the ref would decode as a real address.
 const BECH32_ADDRESS_PATTERN = /^(bc|tb|bcrt)1[a-z0-9]+$/i;
 
+/** Mixed-case bech32 is invalid per BIP-173 (all-lower or all-upper only). */
+export function isMixedCaseBech32(ref: string): boolean {
+  const trimmed = ref.trim();
+  return (
+    BECH32_ADDRESS_PATTERN.test(trimmed) &&
+    trimmed !== trimmed.toLowerCase() &&
+    trimmed !== trimmed.toUpperCase()
+  );
+}
+
 export function canonicalVaultRef(ref: string): string {
   const trimmed = ref.trim();
   const lowered = trimmed.toLowerCase();

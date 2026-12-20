@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { canonicalVaultRef } from "@/lib/wallet/address";
 import { isHex, verifyCanonical } from "@/lib/wallet/canonical";
 
@@ -101,6 +101,21 @@ export function verifyPossessionProof(input: {
   CHALLENGES.delete(input.nonce);
   const message = possessionChallengeMessage(record.vaultRef, record.sessionPublicKey, input.nonce);
   return verifyCanonical(message, input.signature, record.sessionPublicKey);
+}
+
+/** Hash pinned on a position to recognize its restore session key. */
+export function restoreKeyHashFor(sessionPublicKey: string): string {
+  return createHash("sha256")
+    .update(`drawbound-restore-key-v1:${sessionPublicKey.trim().toLowerCase()}`, "utf8")
+    .digest("hex");
+}
+
+/** Constant-time check that a presented session key is the pinned restore key. */
+export function matchesRestoreKeyHash(pinnedHash: string | undefined, sessionPublicKey: string): boolean {
+  if (!pinnedHash || !isHex(sessionPublicKey.trim().toLowerCase(), 32)) return false;
+  const presented = Buffer.from(restoreKeyHashFor(sessionPublicKey), "hex");
+  const pinned = Buffer.from(pinnedHash, "hex");
+  return presented.length === pinned.length && timingSafeEqual(presented, pinned);
 }
 
 /** Test helper: drop every issued possession challenge. */

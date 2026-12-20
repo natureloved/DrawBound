@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { CreditPosition, DecisionReceipt } from "@/lib/domain/types";
 import type { TachiReadOnlySnapshot } from "@/lib/tachi/read-only";
@@ -22,8 +22,26 @@ import { ProofSlider } from "@/components/proof-slider";
  * refuses to broadcast anything synthetic).
  */
 
+/** Position as served, plus optional honesty fields newer APIs may add. */
+type PositionView = CreditPosition & {
+  collateralBasis?: "modeled" | "locked" | "live-chain-read" | string;
+  modeledCollateralSats?: number;
+  lockedSats?: number | null;
+  creditUnitSats?: number;
+  proofBasis?: string;
+};
+
 type ApiResult = {
-  position?: CreditPosition;
+  position?: PositionView;
+  lockedSats?: number | null;
+  liveReadOk?: boolean;
+  proofBasis?: string;
+  collateralBasis?: string;
+  modeledCollateralSats?: number;
+  creditUnitSats?: number;
+  demo?: boolean;
+  restored?: boolean;
+  ownershipVerified?: boolean;
   receipt?: DecisionReceipt;
   decision?: "ALLOW" | "DENY";
   reason?: string;
@@ -57,6 +75,14 @@ interface StoredSession {
   positionId: string;
   sessionToken: string;
   publicKey: string;
+  /** Non-secret connect metadata, kept so modeled-collateral labelling
+   *  survives a refresh (the positions API does not repeat it). */
+  lockedSats?: number | null;
+  proofBasis?: string;
+  collateralBasis?: string;
+  modeledCollateralSats?: number;
+  creditUnitSats?: number;
+  demo?: boolean;
 }
 
 /**
@@ -85,6 +111,77 @@ export function forgetSessionKey(): void {
 const SESSION_KEY = "drawbound:session";
 const SESSION_HEADER = "x-drawbound-session";
 const DEMO_VAULT = "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3";
+/**
+ * Opt-in "remember this session" (P1-10): the signing key + session handle
+ * are encrypted with a passphrase-derived key (PBKDF2-SHA256, 210k rounds,
+ * AES-GCM-256) and kept in sessionStorage only — it survives a reload in
+ * this tab and is cleared when the tab closes. It is OFF by default, the
+ * private key is never written to localStorage in plaintext, and a forgotten
+ * passphrase means reconnecting (there is no recovery, by design).
+ */
+const ENCRYPTED_SESSION_KEY = "drawbound:session-encrypted:v1";
+const REMEMBER_MIN_PASSPHRASE = 12;
+
+const b64encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const b64decode = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+async function deriveRememberKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 210_000 },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+async function encryptRememberedSession(passphrase: string, payload: { privateKey: string; session: StoredSession }): Promise<void> {
+  if (!crypto?.subtle) throw new Error("WebCrypto is unavailable here (needs HTTPS or localhost); session was not remembered");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveRememberKey(passphrase, salt);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource },
+    key,
+    new TextEncoder().encode(JSON.stringify(payload)),
+  );
+  window.sessionStorage.setItem(
+    ENCRYPTED_SESSION_KEY,
+    JSON.stringify({ v: 1, salt: b64encode(salt), iv: b64encode(iv), ciphertext: b64encode(new Uint8Array(ciphertext)) }),
+  );
+}
+
+async function decryptRememberedSession(passphrase: string): Promise<{ privateKey: string; session: StoredSession }> {
+  const raw = window.sessionStorage.getItem(ENCRYPTED_SESSION_KEY);
+  if (!raw) throw new Error("No remembered session in this tab");
+  const blob = JSON.parse(raw) as { salt: string; iv: string; ciphertext: string };
+  const key = await deriveRememberKey(passphrase, b64decode(blob.salt));
+  // AES-GCM authentication: a wrong passphrase throws here, nothing is restored.
+  const plaintext = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: b64decode(blob.iv) as BufferSource },
+    key,
+    b64decode(blob.ciphertext) as BufferSource,
+  );
+  return JSON.parse(new TextDecoder().decode(plaintext)) as { privateKey: string; session: StoredSession };
+}
+
+/**
+ * Client mirror of maxDrawUnits() in src/lib/domain/covenant.ts (read-only
+ * reference): the tighter of the nominal credit limit and the post-draw
+ * health cap floor(collateralSats * 10000 / (minHealthBps * satsPerUnit)),
+ * minus debt already drawn. At 5,000 sats / 10 sats-per-unit / 125% that is
+ * 400 units, not the 500-unit nominal limit (N2).
+ */
+function maxDrawableUnits(position: PositionView, satsPerUnit: number): number {
+  const { collateralSats, creditLimitUnits, debtUnits, minHealthBps } = position;
+  if (!Number.isInteger(collateralSats) || collateralSats <= 0) return 0;
+  if (!Number.isInteger(minHealthBps) || minHealthBps <= 0) return 0;
+  if (!Number.isInteger(satsPerUnit) || satsPerUnit <= 0) return 0;
+  const healthCap = Math.floor((collateralSats * 10000) / (minHealthBps * satsPerUnit));
+  const nominal = creditLimitUnits || Math.floor(collateralSats / satsPerUnit);
+  return Math.max(0, Math.min(nominal, healthCap) - debtUnits);
+}
 
 const formatDate = (value?: string) =>
   value
@@ -101,7 +198,7 @@ const formatHealth = (bps?: number) => (bps == null ? "-" : `${(bps / 100).toFix
 
 export default function VaultPage() {
   const [session, setSession] = useState<StoredSession | null>(null);
-  const [position, setPosition] = useState<CreditPosition | null>(null);
+  const [position, setPosition] = useState<PositionView | null>(null);
   const [receipts, setReceipts] = useState<DecisionReceipt[]>([]);
   const [adapterMode, setAdapterMode] = useState("fixture");
   const [amount, setAmount] = useState("100");
@@ -118,6 +215,13 @@ export default function VaultPage() {
   const [ownershipChallenge, setOwnershipChallenge] = useState<{ challenge: string; nonce: string; expiresAt: string } | null>(null);
   const [ownershipAddress, setOwnershipAddress] = useState("");
   const [ownershipSignature, setOwnershipSignature] = useState("");
+  const [ownershipPublicKey, setOwnershipPublicKey] = useState("");
+  const [repayAmount, setRepayAmount] = useState("");
+  const [rememberOptIn, setRememberOptIn] = useState(false);
+  const [rememberPassphrase, setRememberPassphrase] = useState("");
+  const [hasEncryptedSession, setHasEncryptedSession] = useState(false);
+  const [unlockPassphrase, setUnlockPassphrase] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const [ownershipVerified, setOwnershipVerified] = useState(false);
   const [customTxHex, setCustomTxHex] = useState("");
   const [refreshingProof, setRefreshingProof] = useState(false);
@@ -144,32 +248,60 @@ export default function VaultPage() {
     [session],
   );
 
-  const refresh = useCallback(async () => {
-    try {
-      const headers: Record<string, string> = { "content-type": "application/json" };
-      const storedRaw = window.localStorage.getItem(SESSION_KEY);
-      const stored: StoredSession | null = storedRaw ? (JSON.parse(storedRaw) as StoredSession) : null;
-      if (stored?.sessionToken) headers[SESSION_HEADER] = stored.sessionToken;
-      const [p, r] = await Promise.all([
-        fetch("/api/positions", { headers, cache: "no-store" }),
-        fetch("/api/receipts", { headers, cache: "no-store" }),
-      ]);
-      if (!p.ok || !r.ok) throw new Error(`positions ${p.status} / receipts ${r.status}`);
-      const positionData = await p.json();
-      const receiptData = await r.json();
-      setPosition(positionData.position ?? null);
-      setAdapterMode(String(positionData.adapterMode ?? "fixture").toLowerCase());
-      setReceipts(receiptData.receipts ?? []);
-      setNowMs(Date.now());
-    } catch {
-      // background sync failure is non-fatal; the next action surfaces errors
-    }
-  }, []);
+  // Latest session token in a ref so refresh stays referentially stable —
+  // the restore-on-mount effect depends on refresh, and a session-dependent
+  // refresh would re-run restore (and re-set session) in a loop.
+  const sessionTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    sessionTokenRef.current = session?.sessionToken ?? null;
+  }, [session]);
+
+  // tokenOverride: a string forces that token (connect, before state settles —
+  // the remembered-session path keeps nothing in localStorage for refresh to
+  // find); null forces no token (disconnect); undefined = in-memory session,
+  // then the localStorage handle.
+  const refresh = useCallback(
+    async (tokenOverride?: string | null) => {
+      try {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        let token = tokenOverride;
+        if (token === undefined) {
+          token = sessionTokenRef.current;
+          if (!token) {
+            const storedRaw = window.localStorage.getItem(SESSION_KEY);
+            const stored: StoredSession | null = storedRaw ? (JSON.parse(storedRaw) as StoredSession) : null;
+            token = stored?.sessionToken ?? null;
+          }
+        }
+        if (token) headers[SESSION_HEADER] = token;
+        const [p, r] = await Promise.all([
+          fetch("/api/positions", { headers, cache: "no-store" }),
+          fetch("/api/receipts", { headers, cache: "no-store" }),
+        ]);
+        if (!p.ok || !r.ok) throw new Error(`positions ${p.status} / receipts ${r.status}`);
+        const positionData = await p.json();
+        const receiptData = await r.json();
+        setPosition(positionData.position ?? null);
+        setAdapterMode(String(positionData.adapterMode ?? "fixture").toLowerCase());
+        setReceipts(receiptData.receipts ?? []);
+        setNowMs(Date.now());
+      } catch {
+        // background sync failure is non-fatal; the next action surfaces errors
+      }
+    },
+    [],
+  );
 
   // Restore a stored session on mount and validate it server-side.
   useEffect(() => {
     let cancelled = false;
     const restore = async () => {
+      if (window.sessionStorage.getItem(ENCRYPTED_SESSION_KEY)) {
+        // Opt-in remembered session: locked until the passphrase is entered.
+        setHasEncryptedSession(true);
+        await refresh();
+        return;
+      }
       const raw = window.localStorage.getItem(SESSION_KEY);
       if (!raw) {
         await refresh();
@@ -302,9 +434,21 @@ export default function VaultPage() {
   );
 
   const connect = useCallback(
-    async (ref: string, ownership?: { ownershipNonce: string; ownershipAddress: string; ownershipSignature: string }) => {
+    async (
+      ref: string,
+      ownership?: {
+        ownershipNonce: string;
+        ownershipAddress: string;
+        ownershipSignature: string;
+        ownershipPublicKey?: string;
+      },
+    ) => {
       const vaultRef = ref.trim();
       if (!vaultRef) return;
+      if (rememberOptIn && rememberPassphrase.length < REMEMBER_MIN_PASSPHRASE) {
+        setConnectError(`Remember-passphrase must be at least ${REMEMBER_MIN_PASSPHRASE} characters, or untick "remember this session".`);
+        return;
+      }
       setConnecting(true);
       setConnectError(null);
       try {
@@ -333,17 +477,42 @@ export default function VaultPage() {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error((data as ApiResult).detail ?? (data as ApiResult).error ?? "Wallet connection failed");
+        const connectData = data as ApiResult;
         const stored: StoredSession = {
           vaultRef,
-          positionId: String((data as { position?: CreditPosition }).position?.id ?? ""),
+          positionId: String(connectData.position?.id ?? ""),
           sessionToken: String((data as { sessionToken?: string }).sessionToken ?? ""),
           publicKey: keypair.publicKey,
+          lockedSats: connectData.lockedSats ?? connectData.position?.lockedSats ?? null,
+          proofBasis: connectData.proofBasis ?? connectData.position?.proofBasis,
+          collateralBasis: connectData.collateralBasis ?? connectData.position?.collateralBasis,
+          modeledCollateralSats: connectData.modeledCollateralSats ?? connectData.position?.modeledCollateralSats,
+          creditUnitSats: connectData.creditUnitSats ?? connectData.position?.creditUnitSats,
+          demo: connectData.demo ?? connectData.position?.demo,
         };
         if (!stored.sessionToken) throw new Error("Server did not return a session token");
-        // Only the non-secret session handle is persisted; the private key stays
-        // in memory (see rememberSessionKey).
-        window.localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
         rememberSessionKey(keypair.privateKey);
+        if (rememberOptIn) {
+          // Opt-in only: key + handle encrypted under the passphrase in
+          // sessionStorage; nothing secret touches localStorage.
+          try {
+            await encryptRememberedSession(rememberPassphrase, { privateKey: keypair.privateKey, session: stored });
+            window.localStorage.removeItem(SESSION_KEY);
+            setHasEncryptedSession(true);
+          } catch (rememberError) {
+            window.localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
+            setConnectError(
+              rememberError instanceof Error ? rememberError.message : "Session could not be remembered; it will end on reload.",
+            );
+          }
+          setRememberPassphrase("");
+        } else {
+          // Default: only the non-secret session handle is persisted; the
+          // private key stays in memory (see rememberSessionKey).
+          window.sessionStorage.removeItem(ENCRYPTED_SESSION_KEY);
+          setHasEncryptedSession(false);
+          window.localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
+        }
         setSession(stored);
         setOwnershipVerified(Boolean((data as { ownershipVerified?: boolean }).ownershipVerified));
         setOwnershipChallenge(null);
@@ -352,9 +521,9 @@ export default function VaultPage() {
           tone: "allow",
           text: (data as { restored?: boolean }).restored
             ? `Session restored for vault · ownership: ${(data as { ownershipVerified?: boolean }).ownershipVerified ? "VERIFIED" : "unproven"}`
-            : `Connected · ownership: ${(data as { ownershipVerified?: boolean }).ownershipVerified ? "VERIFIED (BIP-322)" : "unproven"} · locked: ${(data as { lockedSats?: number }).lockedSats?.toLocaleString() ?? "n/a"} sats`,
+            : `Connected · ownership: ${(data as { ownershipVerified?: boolean }).ownershipVerified ? "VERIFIED (BIP-322)" : "unproven"} · locked on chain: ${connectData.lockedSats?.toLocaleString() ?? "n/a"} sats${connectData.position && connectData.lockedSats != null && connectData.position.collateralSats !== connectData.lockedSats ? ` · modeled collateral ${connectData.position.collateralSats.toLocaleString()} sats (fixture)` : ""}`,
         });
-        await refresh();
+        await refresh(stored.sessionToken);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Wallet connection failed";
         setConnectError(message);
@@ -363,7 +532,7 @@ export default function VaultPage() {
         setConnecting(false);
       }
     },
-    [refresh],
+    [refresh, rememberOptIn, rememberPassphrase],
   );
 
   const handleFreshVault = useCallback(async () => {
@@ -373,7 +542,7 @@ export default function VaultPage() {
       const res = await fetch("/api/wallet/fresh-vault");
       if (res.ok) {
         const data = await res.json();
-        if (data.vaultRef) {
+        if (typeof data.vaultRef === "string" && data.vaultRef) {
           setVaultInput(data.vaultRef);
           void connect(data.vaultRef);
           return;
@@ -414,14 +583,89 @@ export default function VaultPage() {
       // best effort revocation; local state is cleared regardless
     }
     window.localStorage.removeItem(SESSION_KEY);
+    window.sessionStorage.removeItem(ENCRYPTED_SESSION_KEY);
+    setHasEncryptedSession(false);
+    setUnlockPassphrase("");
     forgetSessionKey();
     setSession(null);
     setOwnershipVerified(false);
     setPosition(null);
     setReceipts([]);
     setNotice({ tone: "info", text: "Session disconnected; the position remains on record for this vault" });
-    await refresh();
+    await refresh(null);
   }, [authHeaders, refresh]);
+
+  const unlockRememberedSession = useCallback(async () => {
+    setUnlocking(true);
+    setConnectError(null);
+    try {
+      const { privateKey, session: stored } = await decryptRememberedSession(unlockPassphrase);
+      const res = await fetch("/api/positions", {
+        headers: { [SESSION_HEADER]: stored.sessionToken },
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        window.sessionStorage.removeItem(ENCRYPTED_SESSION_KEY);
+        setHasEncryptedSession(false);
+        throw new Error("Remembered session has expired on the server; reconnect your vault.");
+      }
+      if (!res.ok) throw new Error(`Could not validate remembered session (HTTP ${res.status})`);
+      const data = await res.json();
+      if (!data.position) throw new Error("Remembered session has no position on record; reconnect your vault.");
+      rememberSessionKey(privateKey);
+      setSession(stored);
+      setPosition(data.position);
+      setAdapterMode(String(data.adapterMode ?? "fixture").toLowerCase());
+      setOwnershipVerified(Boolean(data.ownershipVerified));
+      setUnlockPassphrase("");
+      setNotice({ tone: "allow", text: "Remembered session unlocked for this tab." });
+      const receiptsRes = await fetch("/api/receipts", { headers: { [SESSION_HEADER]: stored.sessionToken }, cache: "no-store" });
+      if (receiptsRes.ok) setReceipts((await receiptsRes.json()).receipts ?? []);
+    } catch (error) {
+      // Chrome's AES-GCM OperationError carries an empty message — match on
+      // the error name too, and never set an empty (invisible) error.
+      const raw = error instanceof Error ? `${error.name} ${error.message}`.trim() : "Unlock failed";
+      setConnectError(
+        /operation|decrypt|DataError/i.test(raw)
+          ? "Wrong passphrase — the remembered session stays locked."
+          : raw || "Unlock failed — the remembered session stays locked.",
+      );
+    } finally {
+      setUnlocking(false);
+    }
+  }, [unlockPassphrase]);
+
+  const forgetRememberedSession = useCallback(() => {
+    window.sessionStorage.removeItem(ENCRYPTED_SESSION_KEY);
+    setHasEncryptedSession(false);
+    setUnlockPassphrase("");
+    setNotice({ tone: "info", text: "Remembered session forgotten on this device." });
+  }, []);
+
+  /** Download receipts as JSON. receiptDigest is a SHA-256 of the decision
+   *  record; receipts issued with a server secret also carry receiptMac
+   *  (HMAC-SHA256 over the digest) — the export states which applies. */
+  const exportReceipts = useCallback(() => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      adapterMode,
+      positionId: position?.id ?? session?.positionId ?? null,
+      vaultRef: position?.vaultRef ?? session?.vaultRef ?? null,
+      receiptDigestNote: receipts.some((r) => r.receiptMac)
+        ? "receiptDigest is a SHA-256 digest of the decision record. receiptMac is an HMAC-SHA256 over that digest keyed by the server secret: it binds issuance and is verifiable only by the server, not a public signature, and does not make the receipt immutable."
+        : "receiptDigest is an unsigned SHA-256 digest of the decision record; it is not a signature and does not make the receipt immutable.",
+      receipts: receipts.map((r) => {
+        const txHash = txHashFromTransitionRef(r.transitionRef);
+        return { ...r, ...(txHash ? { explorerUrl: explorerTxUrl(txHash) } : {}) };
+      }),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `drawbound-receipts-${(payload.positionId ?? "position").slice(0, 24)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [adapterMode, position, session, receipts]);
 
   const copyToClipboard = (text: string, key: string) => {
     void navigator.clipboard.writeText(text);
@@ -525,6 +769,20 @@ export default function VaultPage() {
     void submitSigned("/api/repay", "REPAY", position.debtUnits);
   };
 
+  const handlePartialRepay = () => {
+    if (!position || !position.debtUnits) return;
+    const value = Number(repayAmount);
+    if (!Number.isInteger(value) || value <= 0) {
+      setNotice({ tone: "deny", text: "Partial repay amount must be a positive whole number of units (repaying 0 is refused)." });
+      return;
+    }
+    if (value > position.debtUnits) {
+      setNotice({ tone: "deny", text: `Partial repay of ${value} units exceeds the ${position.debtUnits}-unit debt; use Repay All.` });
+      return;
+    }
+    void submitSigned("/api/repay", "REPAY", value);
+  };
+
   const handleUnlock = () => {
     if (!position) return;
     void submitSigned("/api/unlock", "UNLOCK", 0);
@@ -537,13 +795,37 @@ export default function VaultPage() {
       ? "HEALTHY"
       : "BLOCKED";
   const amountUnits = Number(amount) || 0;
-  const availableUnits = position ? Math.max(0, position.creditLimitUnits - position.debtUnits) : 0;
-  const pastProof = Boolean(position) && amountUnits > availableUnits;
+  // Sats per credit unit: API field when present, else the covenant default
+  // (DEFAULT_COLLATERAL_SATS_PER_UNIT = 10 in covenant.ts).
+  const satsPerUnit = position?.creditUnitSats ?? session?.creditUnitSats ?? 10;
+  const healthFloorPct = position ? position.minHealthBps / 100 : null;
+  // N2: ceiling is max drawable at the health floor, not creditLimit - debt.
+  const maxDrawable = position ? maxDrawableUnits(position, satsPerUnit) : 0;
+  const pastProof = Boolean(position) && amountUnits > maxDrawable;
   const healthAfterBps =
     position && position.debtUnits + amountUnits > 0
-      ? Math.round((position.collateralSats / ((position.debtUnits + amountUnits) * 10)) * 10000)
+      ? Math.round((position.collateralSats / ((position.debtUnits + amountUnits) * satsPerUnit)) * 10000)
       : null;
-  const sliderMaxUnits = Math.max(250, Math.ceil((availableUnits * 1.25) / 10) * 10, amountUnits);
+  const sliderMaxUnits = position
+    ? Math.max(maxDrawable + 10, Math.ceil((maxDrawable * 1.25) / 10) * 10, amountUnits)
+    : Math.max(amountUnits, 100);
+  // Modeled-collateral honesty (P1-5): prefer explicit API fields; otherwise
+  // derive from fixture mode + locked-vs-collateral mismatch / demo flag.
+  const lockedSatsKnown = position?.lockedSats ?? session?.lockedSats ?? null;
+  const collateralBasis = position?.collateralBasis ?? session?.collateralBasis;
+  const proofBasis = position?.proofBasis ?? session?.proofBasis;
+  const modeledCollateralSats =
+    position?.modeledCollateralSats ?? session?.modeledCollateralSats ?? position?.collateralSats ?? null;
+  const isModeledCollateral = Boolean(
+    position &&
+      (collateralBasis === "modeled" ||
+        proofBasis === "modeled-collateral" ||
+        (!isLive &&
+          (position.demo ||
+            session?.demo ||
+            (lockedSatsKnown != null && lockedSatsKnown !== position.collateralSats) ||
+            proofBasis == null))),
+  );
   const progress = useMemo(
     () => (position && position.creditLimitUnits > 0 ? Math.min(100, (position.debtUnits / position.creditLimitUnits) * 100) : 0),
     [position],
@@ -568,15 +850,15 @@ export default function VaultPage() {
           <div className="flex items-center gap-2 sm:gap-3">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)] border border-[var(--border)] px-2.5 py-2 rounded-lg bg-[var(--surface)]">
               <span className="pulse-dot" />
-              <span className="hidden xs:inline">SIGNET</span> · {isLive ? "LIVE" : "FIXTURE"}
+              {isLive ? "LIVE · SIGNET" : "FIXTURE · SIMULATED"}
             </span>
             <button
               onClick={refreshLiveProof}
               disabled={refreshingProof || busy || !session}
-              aria-label="Refresh oracle proof"
+              aria-label="Refresh loan-health proof"
               className="btn-ghost px-2.5 sm:px-3 py-2 rounded-lg text-xs font-mono min-w-[44px] text-center"
             >
-              <span className="hidden sm:inline">{refreshingProof ? "Refreshing..." : "↻ Refresh Oracle"}</span>
+              <span className="hidden sm:inline">{refreshingProof ? "Refreshing..." : "↻ Refresh proof"}</span>
               <span className="sm:hidden">{refreshingProof ? "…" : "↻"}</span>
             </button>
             <Link href="/" className="btn-ghost px-3 sm:px-3.5 py-2 rounded-lg text-xs font-mono whitespace-nowrap min-w-[44px] text-center">
@@ -600,7 +882,9 @@ export default function VaultPage() {
               Taurus Credit <em>Terminal</em>
             </h1>
             <p className="text-sm text-[var(--text-muted)] font-light mt-2 max-w-xl">
-              Lock native BTC in non-custodial Taurus Taproot vaults and authorize proof-causal SatVM credit transitions.
+              {isLive
+                ? "Authorize proof-gated credit transitions against a Taurus vault. Live transitions need an operator-signed txHex (Advanced box below)."
+                : "Rehearse proof-gated credit transitions in fixture mode — transitions are simulated, nothing is broadcast, and collateral may be modeled."}
             </p>
           </div>
           {session ? (
@@ -632,32 +916,34 @@ export default function VaultPage() {
               </div>
               <div>
                 <div className="text-xs font-mono font-medium text-[var(--gold)] flex items-center gap-2">
-                  <span>SATVM PROOF-BOUND CREDIT GATE</span>
+                  <span>{isLive ? "PROOF-GATED CREDIT GATE · LIVE" : "FIXTURE REHEARSAL — SIMULATED TRANSITIONS"}</span>
                   <span className="text-[11px] px-1.5 py-0.5 rounded bg-[rgba(6,118,71,0.15)] text-[var(--proof)] border border-[rgba(6,118,71,0.3)]">
-                    ACTIVE
+                    {isLive ? "LIVE" : "NO BROADCAST"}
                   </span>
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] font-mono mt-0.5">
-                  Protocol state bounded by Hat/Rip real-time zero-rehypothecation attestations
+                  {isLive
+                    ? "Draws are checked against the latest loan-health proof before any broadcast."
+                    : "Fixture mode: no transaction is broadcast and collateral may be modeled — see the position card for what is real."}
                 </div>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <span className="banner-chip accent">
-                <span>LIMIT:</span>
-                <strong>{position?.creditLimitUnits ?? 0} UNITS</strong>
+                <span>MAX DRAWABLE:</span>
+                <strong>{position ? `${maxDrawable.toLocaleString()} UNITS` : "—"}</strong>
               </span>
               <span className="banner-chip proof">
                 <span>HEALTH:</span>
-                <strong>{proof?.healthBps ? (proof.healthBps / 100).toFixed(1) + "%" : "100%"}</strong>
+                <strong>{proof?.healthBps ? (proof.healthBps / 100).toFixed(1) + "%" : "—"}</strong>
               </span>
               <span className="banner-chip">
-                <span>LTV:</span>
-                <strong>{position?.minHealthBps ? (1000000 / position.minHealthBps).toFixed(0) + "%" : "80%"}</strong>
+                <span>MAX LTV:</span>
+                <strong>{position?.minHealthBps ? (1000000 / position.minHealthBps).toFixed(0) + "%" : "—"}</strong>
               </span>
               <span className="banner-chip">
                 <span>CHAIN:</span>
-                <strong>SIGNET</strong>
+                <strong>{tachiSnapshot ? tachiSnapshot.node.chainId : position ? "SIGNET (configured)" : "—"}</strong>
               </span>
             </div>
           </div>
@@ -750,6 +1036,41 @@ export default function VaultPage() {
                 </div>
               ) : (
                 <div className="space-y-4">
+                  {hasEncryptedSession && (
+                    <div className="p-4 rounded-xl border border-[var(--border)] bg-[#faf7ef] space-y-3">
+                      <div className="text-xs font-mono text-[var(--text-muted)]">
+                        Remembered session in this tab (encrypted). Enter its passphrase to restore signing after a reload.
+                      </div>
+                      <input
+                        className="vault-input"
+                        type="password"
+                        value={unlockPassphrase}
+                        onChange={(e) => setUnlockPassphrase(e.target.value)}
+                        placeholder="Remember-passphrase"
+                        autoComplete="current-password"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && unlockPassphrase) void unlockRememberedSession();
+                        }}
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void unlockRememberedSession()}
+                          disabled={unlocking || !unlockPassphrase}
+                          className="btn-primary px-4 py-2.5 rounded-lg text-xs font-mono font-semibold flex-1 min-w-[140px]"
+                        >
+                          {unlocking ? "Unlocking..." : "Unlock session"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={forgetRememberedSession}
+                          className="btn-ghost px-4 py-2.5 rounded-lg text-xs font-mono flex-1 min-w-[140px]"
+                        >
+                          Forget it
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <label className="block text-xs font-mono text-[var(--text-muted)]">Taurus Vault Reference (P2TR)</label>
                     <div className="flex items-center gap-2">
@@ -793,7 +1114,24 @@ export default function VaultPage() {
                       const nonce = ownershipChallenge?.nonce ?? "";
                       const addr = ownershipAddress.trim();
                       const sig = ownershipSignature.trim();
-                      void connect(vaultInput, nonce && addr && sig ? { ownershipNonce: nonce, ownershipAddress: addr, ownershipSignature: sig } : undefined);
+                      const pub = ownershipPublicKey.trim();
+                      if ((addr || sig || pub) && !(nonce && addr && sig)) {
+                        setConnectError(
+                          "Ownership proof is incomplete: request a challenge and fill address + signature (public key alone cannot be sent), or clear those fields.",
+                        );
+                        return;
+                      }
+                      void connect(
+                        vaultInput,
+                        nonce && addr && sig
+                          ? {
+                              ownershipNonce: nonce,
+                              ownershipAddress: addr,
+                              ownershipSignature: sig,
+                              ...(pub ? { ownershipPublicKey: pub } : {}),
+                            }
+                          : undefined,
+                      );
                     }}
                     disabled={connecting || !vaultInput.trim()}
                     className="btn-primary w-full py-3.5 rounded-lg text-xs font-mono font-semibold"
@@ -803,8 +1141,38 @@ export default function VaultPage() {
                   {connectError && <p className="text-xs font-mono text-[var(--danger)] break-words">{connectError}</p>}
                   <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
                     Connecting generates an ephemeral Schnorr keypair on this device. Every transition you authorize is signed with it;
-                    the private key never leaves your browser.
+                    the private key never leaves your browser. By default it lives in memory only, so a reload ends the session.
                   </p>
+                  <div className="space-y-2">
+                    <label className="flex min-h-[44px] items-center gap-2.5 text-xs font-mono text-[var(--text-muted)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rememberOptIn}
+                        onChange={(e) => setRememberOptIn(e.target.checked)}
+                        className="mt-0.5 h-5 w-5 shrink-0 accent-[#0b3d2e]"
+                      />
+                      <span>
+                        Remember this session in this tab (opt-in, encrypted). Survives reload; cleared when the tab closes.
+                      </span>
+                    </label>
+                    {rememberOptIn && (
+                      <>
+                        <input
+                          className="vault-input"
+                          type="password"
+                          value={rememberPassphrase}
+                          onChange={(e) => setRememberPassphrase(e.target.value)}
+                          placeholder={`Passphrase (min ${REMEMBER_MIN_PASSPHRASE} characters)`}
+                          autoComplete="new-password"
+                        />
+                        <p className="text-[11px] font-mono text-[var(--danger)] leading-relaxed">
+                          Warning: anyone with this device tab and the passphrase can sign as this session. The key is stored only
+                          encrypted (passphrase-derived AES-GCM) in sessionStorage — never in plaintext. A forgotten passphrase
+                          cannot be recovered; you would reconnect instead.
+                        </p>
+                      </>
+                    )}
+                  </div>
 
                   {/* Optional BIP-322 ownership proof */}
                   <div className="pt-4 border-t border-[var(--border-soft)] space-y-3">
@@ -852,6 +1220,20 @@ export default function VaultPage() {
                       placeholder="BIP-322 signature (base64)"
                       spellCheck={false}
                     />
+                    <input
+                      className="vault-input"
+                      value={ownershipPublicKey}
+                      onChange={(e) => setOwnershipPublicKey(e.target.value)}
+                      placeholder="Ownership public key (optional, compressed or x-only hex)"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                    />
+                    <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
+                      In live mode the public key lets the server bind your proof to this vault via the daemon&apos;s vault
+                      record — that binding is what lets the owner restore an indebted position after a reload. It must derive
+                      the ownership address above.
+                    </p>
                   </div>
                 </div>
               )}
@@ -867,16 +1249,31 @@ export default function VaultPage() {
               </div>
               <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-5">
                 <div className="metric-tile">
-                  <div className="text-xs font-mono text-[var(--text-dim)]">Locked Collateral</div>
+                  <div className="text-xs font-mono text-[var(--text-dim)]">
+                    {isModeledCollateral ? "Modeled Collateral (fixture)" : "Locked Collateral"}
+                  </div>
                   <div className="text-xl sm:text-2xl font-bold tracking-tight mt-1.5">
-                    {position?.collateralSats.toLocaleString() ?? "0"}{" "}
+                    {position ? position.collateralSats.toLocaleString() : "—"}{" "}
                     <span className="text-xs font-mono text-[var(--text-muted)]">sats</span>
                   </div>
+                  {position && isModeledCollateral && (
+                    <div className="text-[11px] font-mono text-[var(--danger)] mt-1 leading-relaxed">
+                      Modeled {modeledCollateralSats?.toLocaleString()} sats — not locked collateral. Locked on chain:{" "}
+                      {lockedSatsKnown != null ? `${lockedSatsKnown.toLocaleString()} sats` : "unknown"}
+                      {proofBasis ? ` · proof basis: ${proofBasis}` : ""}
+                    </div>
+                  )}
+                  {position && !isModeledCollateral && lockedSatsKnown != null && (
+                    <div className="text-[11px] font-mono text-[var(--text-dim)] mt-1">
+                      Locked on chain: {lockedSatsKnown.toLocaleString()} sats
+                      {proofBasis ? ` · proof basis: ${proofBasis}` : ""}
+                    </div>
+                  )}
                 </div>
                 <div className="metric-tile">
                   <div className="text-xs font-mono text-[var(--text-dim)]">Debt Drawn</div>
                   <div className="text-xl sm:text-2xl font-bold tracking-tight mt-1.5">
-                    {position?.debtUnits ?? 0}{" "}
+                    {position ? position.debtUnits : "—"}{" "}
                     <span className="text-xs font-mono text-[var(--text-muted)]">units</span>
                   </div>
                 </div>
@@ -884,7 +1281,7 @@ export default function VaultPage() {
               <div className="mb-6">
                 <div className="flex justify-between text-xs font-mono text-[var(--text-muted)] mb-2">
                   <span>Credit Utilization</span>
-                  <span className="text-[var(--text)] font-medium">{progress.toFixed(0)}%</span>
+                  <span className="text-[var(--text)] font-medium">{position ? `${progress.toFixed(0)}%` : "—"}</span>
                 </div>
                 <div className="progress-track">
                   <motion.div
@@ -901,13 +1298,13 @@ export default function VaultPage() {
                 <div>
                   <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Min Health Ratio</div>
                   <div className="text-xs font-mono font-medium text-[var(--proof)] mt-1">
-                    {formatHealth(position?.minHealthBps ?? 12500)}
+                    {formatHealth(position?.minHealthBps)}
                   </div>
                 </div>
                 <div>
                   <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Max LTV Ceiling</div>
                   <div className="text-xs font-mono font-medium text-[var(--gold)] mt-1">
-                    {position?.minHealthBps ? (1000000 / position.minHealthBps).toFixed(0) + "%" : "80%"}
+                    {position?.minHealthBps ? (1000000 / position.minHealthBps).toFixed(0) + "%" : "—"}
                   </div>
                 </div>
               </div>
@@ -915,10 +1312,17 @@ export default function VaultPage() {
 
             <div className="flex flex-wrap justify-between items-center gap-x-4 gap-y-1 text-xs font-mono text-[var(--text-muted)] border-t border-[var(--border-soft)] pt-4 mt-auto">
               <span>
-                Credit Cap: <strong className="text-[var(--text)]">{position?.creditLimitUnits ?? 0} units</strong>
+                Credit Cap:{" "}
+                <strong className="text-[var(--text)]">
+                  {position ? `${position.creditLimitUnits.toLocaleString()} units` : "—"}
+                </strong>
               </span>
               <span>
-                Exit Status: <strong className="text-[var(--gold)]">{position?.exitStatus ?? "LOCKED"}</strong>
+                Max drawable{healthFloorPct ? ` at ${healthFloorPct}% health` : ""}:{" "}
+                <strong className="text-[var(--text)]">{position ? `${maxDrawable.toLocaleString()} units` : "—"}</strong>
+              </span>
+              <span>
+                Exit Status: <strong className="text-[var(--gold)]">{position?.exitStatus ?? "—"}</strong>
               </span>
             </div>
           </div>
@@ -930,8 +1334,16 @@ export default function VaultPage() {
           <div className="lg:col-span-7 card p-5 sm:p-7">
             <div className="flex items-center justify-between mb-5 gap-2">
               <div className="text-xs font-mono uppercase tracking-widest text-[var(--text-dim)]">Covenant Credit Gate</div>
-              <span className={`status-tag ${proofStatus === "HEALTHY" ? "healthy" : "blocked"}`}>
-                {proofStatus === "HEALTHY" ? "✓ SATISFIED" : "✕ FROZEN"}
+              <span
+                className={`status-tag ${!position ? "idle" : proofStatus === "HEALTHY" ? "healthy" : "blocked"}`}
+              >
+                {!position
+                  ? "○ NOT CONNECTED"
+                  : proofStatus === "HEALTHY"
+                    ? "✓ SATISFIED"
+                    : position.state === "FROZEN"
+                      ? "✕ FROZEN"
+                      : "✕ BLOCKED"}
               </span>
             </div>
 
@@ -944,6 +1356,7 @@ export default function VaultPage() {
                     aria-label="Draw amount in credit units"
                     inputMode="numeric"
                     value={amount}
+                    disabled={!position}
                     onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && session) handleDraw();
@@ -953,29 +1366,40 @@ export default function VaultPage() {
                 </div>
                 <div className="flex gap-2 mt-2.5">
                   {[50, 100, 250].map((val) => (
-                    <button key={val} onClick={() => setAmount(String(val))} aria-label={`Draw ${val} credit units`} className="btn-ghost px-3 py-1.5 rounded-md text-xs font-mono flex-1">
+                    <button key={val} onClick={() => setAmount(String(val))} disabled={!position} aria-label={`Draw ${val} credit units`} className="btn-ghost px-3 py-1.5 rounded-md text-xs font-mono flex-1">
                       {val}
                     </button>
                   ))}
                 </div>
                 <ProofSlider
-                  value={amountUnits}
+                  value={position ? amountUnits : 0}
                   max={sliderMaxUnits}
                   step={10}
-                  proofLimit={availableUnits}
+                  proofLimit={maxDrawable}
+                  disabled={!position}
                   onChange={(v) => setAmount(String(v))}
                   ariaLabel="Draw amount slider in credit units"
-                  readout={`${(amountUnits * 10).toLocaleString()} sats = ${amountUnits.toLocaleString()} units`}
-                  healthPct={healthAfterBps ? healthAfterBps / 100 : null}
-                  healthFloorPct={(position?.minHealthBps ?? 12500) / 100}
+                  readout={
+                    position
+                      ? `${(amountUnits * satsPerUnit).toLocaleString()} sats = ${amountUnits.toLocaleString()} units`
+                      : "Connect a vault first"
+                  }
+                  healthPct={position && healthAfterBps ? healthAfterBps / 100 : null}
+                  healthFloorPct={healthFloorPct}
                   minLabel="0"
-                  limitLabel={`Proof limit ${availableUnits.toLocaleString()} units`}
-                  maxLabel={sliderMaxUnits.toLocaleString()}
+                  limitLabel={
+                    position
+                      ? `Max drawable at ${healthFloorPct}% health: ${maxDrawable.toLocaleString()} units`
+                      : "Max drawable — connect first"
+                  }
+                  maxLabel={position ? sliderMaxUnits.toLocaleString() : "—"}
                 />
                 <p className={`gate-msg${pastProof ? " bad" : ""}`} role="status">
-                  {pastProof
-                    ? `Refused by proof: ${(amountUnits * 10).toLocaleString()} sats is past the ${availableUnits.toLocaleString()}-unit limit.`
-                    : `${(amountUnits * 10).toLocaleString()} sats = ${amountUnits.toLocaleString()} units${healthAfterBps ? ` · health after draw ${formatHealth(healthAfterBps)}` : ""}`}
+                  {!position
+                    ? "Connect a vault to see the max drawable at the health floor."
+                    : pastProof
+                      ? `Refused: ${(amountUnits * satsPerUnit).toLocaleString()} sats is past the max drawable of ${maxDrawable.toLocaleString()} units at ${healthFloorPct}% health.`
+                      : `${(amountUnits * satsPerUnit).toLocaleString()} sats = ${amountUnits.toLocaleString()} units${healthAfterBps ? ` · health after draw ${formatHealth(healthAfterBps)}` : ""} · max drawable ${maxDrawable.toLocaleString()} units`}
                 </p>
               </div>
 
@@ -1021,7 +1445,7 @@ export default function VaultPage() {
                 disabled={busy || !session || !position || !amount || Number(amount) <= 0 || pastProof}
                 className="btn-primary w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
               >
-                {busy ? "Authorizing..." : pastProof ? "Draw refused by proof" : `Authorize draw of ${(amountUnits * 10).toLocaleString()} sats →`}
+                {busy ? "Authorizing..." : pastProof ? "Draw past max drawable — refused" : `Authorize draw of ${(amountUnits * satsPerUnit).toLocaleString()} sats →`}
               </button>
               {/* A disabled button with no reason is indistinguishable from a
                   broken one — the user clicks, nothing happens, and there is
@@ -1038,14 +1462,37 @@ export default function VaultPage() {
                   Enter a draw amount in credit units.
                 </p>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-wrap gap-3">
+                <div className="amount-input flex-1 min-w-[150px]">
+                  <input
+                    aria-label="Partial repay amount in credit units"
+                    inputMode="numeric"
+                    value={repayAmount}
+                    disabled={!position?.debtUnits}
+                    onChange={(e) => setRepayAmount(e.target.value.replace(/[^0-9]/g, ""))}
+                    placeholder={position?.debtUnits ? `Partial (of ${position.debtUnits})` : "Partial repay"}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && session) handlePartialRepay();
+                    }}
+                  />
+                  <span>UNITS</span>
+                </div>
+                <button
+                  onClick={handlePartialRepay}
+                  disabled={busy || !session || !position?.debtUnits || !repayAmount}
+                  className="btn-ghost py-3 px-4 rounded-lg text-xs font-mono text-center flex-1 min-w-[130px]"
+                >
+                  Repay amount
+                </button>
                 <button
                   onClick={handleRepay}
                   disabled={busy || !session || !position?.debtUnits}
-                  className="btn-ghost py-3 rounded-lg text-xs font-mono text-center"
+                  className="btn-ghost py-3 px-4 rounded-lg text-xs font-mono text-center flex-1 min-w-[130px]"
                 >
-                  Repay All
+                  Repay All{position?.debtUnits ? ` (${position.debtUnits})` : ""}
                 </button>
+              </div>
+              <div className="grid grid-cols-1 gap-3">
                 <button
                   onClick={handleUnlock}
                   disabled={busy || !session || position?.debtUnits !== 0 || position?.state === "EXITED"}
@@ -1064,12 +1511,23 @@ export default function VaultPage() {
           <div className="lg:col-span-5 card p-5 sm:p-7">
             <div className="flex items-center justify-between mb-4 gap-2">
               <div className="text-xs font-mono uppercase tracking-widest text-[var(--text-dim)]">Decision Receipts</div>
-              <span className="font-mono text-xs text-[var(--text-muted)] whitespace-nowrap">{receipts.length} events</span>
+              <span className="flex items-center gap-2">
+                <span className="font-mono text-xs text-[var(--text-muted)] whitespace-nowrap">{receipts.length} events</span>
+                <button
+                  type="button"
+                  onClick={exportReceipts}
+                  disabled={receipts.length === 0}
+                  className="btn-ghost px-2.5 py-1.5 rounded-md text-xs font-mono whitespace-nowrap disabled:opacity-40"
+                >
+                  Export JSON
+                </button>
+              </span>
             </div>
 
             {receipts.length === 0 ? (
               <div className="p-8 text-center text-xs font-mono text-[var(--text-dim)] border border-dashed border-[var(--border)] rounded-xl">
-                No credit transitions yet. The next draw leaves an immutable cryptographic receipt here.
+                No credit transitions yet. The next transition leaves a decision receipt here (SHA-256 digest, HMAC-bound
+                when issued by a configured server — a record, not an immutable proof).
               </div>
             ) : (
               <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1 -mr-1">
@@ -1107,6 +1565,13 @@ export default function VaultPage() {
                 })}
               </div>
             )}
+            {receipts.length > 0 && (
+              <p className="text-[11px] font-mono text-[var(--text-dim)] mt-3 leading-relaxed">
+{receipts.some((r) => r.receiptMac)
+                  ? "Receipt digests are SHA-256 hashes of the decision record, HMAC-bound by the server secret (verifiable only by the server) — exportable for audit, not a public signature or immutable."
+                  : "Receipt digests are unsigned SHA-256 hashes of the decision record — exportable for audit, not signed or immutable."}
+              </p>
+            )}
           </div>
         </div>
 
@@ -1119,7 +1584,7 @@ export default function VaultPage() {
               <strong className="text-[var(--text)]">
                 {tachiSnapshot
                   ? `${tachiSnapshot.node.chainId} · ${tachiSnapshot.health.advertisedValidators} validators · Quorum ${tachiSnapshot.quorum.threshold}/${tachiSnapshot.quorum.validatorCount}`
-                  : "Signet RPC active (https://rpc-signet.tachibtc.com)"}
+                  : "Not inspected yet — no daemon read has run in this page"}
               </strong>
               {tachiReadiness && (
                 <span

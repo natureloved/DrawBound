@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type {
   Action,
+  CollateralBasis,
   CreditPosition,
   DecisionReceipt,
   LoanHealthProof,
@@ -453,7 +454,17 @@ export async function connectVault(
   vaultRef: string,
   collateralSats: number,
   proof?: LoanHealthProof,
-  options: { positionId?: string; ownershipAddress?: string; demo?: boolean; sessionPublicKey?: string } = {},
+  options: {
+    positionId?: string;
+    ownershipAddress?: string;
+    demo?: boolean;
+    sessionPublicKey?: string;
+    /** Hash of the connecting session key; pinned if none is pinned yet. */
+    restoreKeyHash?: string;
+    /** Caller proved bound ownership (or admin): rotate the restore pin. */
+    rotateRestoreKey?: boolean;
+    collateralBasis?: CollateralBasis;
+  } = {},
 ): Promise<CreditPosition> {
   const canonical = canonicalVaultRef(vaultRef);
   const id = options.positionId ?? positionIdForVault(canonical);
@@ -488,6 +499,15 @@ export async function connectVault(
       if (options.ownershipAddress && !next.ownershipAddress) {
         next.ownershipAddress = canonicalVaultRef(options.ownershipAddress);
       }
+      // Restore pin: first connect wins, so a later debt-free visitor cannot
+      // seize the restore credential; only a bound-ownership connect (the
+      // caller sets rotateRestoreKey) may replace it. The drawing session
+      // re-pins on ALLOW in the draw route, covering an owner whose first
+      // connect raced a stranger's.
+      if (options.restoreKeyHash && (!next.restoreKeyHash || options.rotateRestoreKey)) {
+        next.restoreKeyHash = options.restoreKeyHash;
+      }
+      if (options.collateralBasis) next.collateralBasis = options.collateralBasis;
       if (options.demo) next.demo = true;
       next.vaultRef = canonical;
       const saved = await db.savePosition(next);
@@ -515,6 +535,8 @@ export async function connectVault(
       drawCount: 0,
       nonce: 0,
       ...(options.ownershipAddress ? { ownershipAddress: canonicalVaultRef(options.ownershipAddress) } : {}),
+      ...(options.restoreKeyHash ? { restoreKeyHash: options.restoreKeyHash } : {}),
+      collateralBasis: options.collateralBasis ?? "modeled",
       ...(options.demo ? { demo: true } : {}),
     };
     const saved = await db.savePosition(fresh);

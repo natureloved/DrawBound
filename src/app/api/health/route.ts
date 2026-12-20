@@ -47,6 +47,7 @@ export async function GET() {
           writesEnabled: isLiveMode() && !env.killSwitch(),
           executionReady: report.executionReady,
           blockedBy: report.blocking,
+          repayBlockedBy: report.repayBlockedBy,
         };
       })(),
       counts: {

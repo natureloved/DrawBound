@@ -32,6 +32,9 @@ const ENV_KEYS = [
   "MAX_TEST_SATS",
   "CREDIT_UNIT_SATS",
   "ADMIN_TOKEN",
+  "HAT_ORACLE_AUTH_TOKEN",
+  "LENDER_XONLY_PUBKEY",
+  "SESSION_SECRET",
 ] as const;
 
 const daemon = vi.hoisted(() => ({
@@ -332,6 +335,14 @@ describe("live mode against a stubbed signet daemon", () => {
   });
 
   it("reports live readiness (and what blocks execution) on the health endpoint", async () => {
+    // Honest readiness: live is only ready with oracle+token+relay keys,
+    // a lender key for repay, and server secrets configured.
+    process.env.HAT_ORACLE_URL = "http://127.0.0.1:3109";
+    process.env.HAT_ORACLE_AUTH_TOKEN = "t".repeat(48);
+    process.env.PROOF_RELAY_PUBLIC_KEYS = "11".repeat(32);
+    process.env.LENDER_XONLY_PUBKEY = "22".repeat(32);
+    process.env.SESSION_SECRET = "s".repeat(48);
+    process.env.ADMIN_TOKEN = "a".repeat(48);
     const payload = await (await healthGet()).json();
     expect(payload.mode).toBe("live");
     expect(payload.live).toMatchObject({ mode: "live", network: "signet", writesEnabled: true, executionReady: true, expectedChainId: "tachi-signet-1" });

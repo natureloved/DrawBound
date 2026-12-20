@@ -28,7 +28,10 @@ icon and social card, and can be swapped in one component
 
 Assets: `public/brand/logo.svg`, `logo-mark.svg`, `logo-256.png` (app icon),
 `logo-mark-128.png`, `banner.svg` / `banner.png` (1200×630 social card).
-`src/app/icon.svg`, `opengraph-image.png` and `twitter-image.png` mirror them.
+`src/app/icon.svg` mirrors the mark. There are deliberately no
+`src/app/opengraph-image.png` / `twitter-image.png` copies: `layout.tsx`
+points both `openGraph.images` and `twitter.images` at
+`/brand/banner.png` explicitly (duplicates removed 2026-12-20).
 
 ## Colour
 

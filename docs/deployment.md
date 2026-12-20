@@ -1,6 +1,6 @@
 # Deployment Guide
 
-DrawBound ships as a single-instance Next.js application (standalone output) with a JSON-file store. This guide covers configuration, container deployment, CI, and the production hardening path.
+DrawBound ships as a single-instance Next.js application (standalone output) with a sqlite store on a mounted volume (JSON is a local-rehearsal backend only; live mode refuses it). This guide covers configuration, container deployment, CI, and the production hardening path.
 
 ## Requirements
 
@@ -124,7 +124,7 @@ Before exposing DrawBound publicly:
 3. **Strict proofs**: run the reference oracle (`ORACLE_PRIVATE_KEY=... HAT_ORACLE_AUTH_TOKEN=... pnpm oracle`, loopback-bound), point `HAT_ORACLE_URL` at it with the same `HAT_ORACLE_AUTH_TOKEN`, put its x-only key in `PROOF_RELAY_PUBLIC_KEYS`, and rotate both secrets on a schedule. Draws then verify signed attestations instead of trusting server self-computation, and an oracle outage denies draws instead of downgrading them.4. **CSP**: move from `'unsafe-inline'` scripts to nonce-based CSP via middleware; self-host fonts with `next/font` to drop the Google origins.
 5. **TLS/edge**: terminate TLS at a reverse proxy; HSTS is already sent. Put an edge rate limiter in front for multi-region traffic. If the proxy rewrites `X-Forwarded-For`, set `TRUSTED_PROXY_HOPS` to its hop count — otherwise the header is ignored and anonymous clients share one bucket (session holders still get per-session buckets).
 6. **Observability**: structured logging sink, error tracking, and uptime alerts on `/api/health`; alert on `killSwitch` state changes.
-7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight; the recording table has never been filled with an executed write and should stay that way until an operator does it deliberately.
+7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight. The recording table in docs/tachi-integration.md IS filled for signet draws and the collateral lock (2026-11-12/13, plus the 2026-11-30 x-only proof run); no live repay or live unlock has been recorded yet — those rows stay empty until an operator executes them deliberately.
 8. **Product economics**: the implemented model (BTC-denominated units via `CREDIT_UNIT_SATS`, single-operator treasury, zero interest, freeze-only risk policy) is recorded in [docs/credit-economics.md](credit-economics.md) together with the open decisions (price-oracle-denominated units, multi-lender pooling, proactive under-collateralization monitoring) that need sign-off before any real-value launch.
 
 ## Live execution runbook
@@ -181,6 +181,36 @@ Notes that save an afternoon:
 - Outbound HTTPS to the daemon is required (`curl -sS "$TACHI_BASE_URL/health"` is the
   one-liner); an unreachable daemon shows up as a failed `daemon-attested` check, not a
   fallback.
+
+## Going live: why the public site is in fixture mode (blockers B1-B7)
+
+Recorded 2026-12-20 from the external review of `c719a41`. The public
+Vercel deployment runs current code; it is in fixture mode because of its
+environment, not its build. Each blocker below is hit in this order; fixing
+only the first ones does not go live, it fails differently. `APP_MODE` does
+not select the adapter at all — setting `APP_MODE=live` alone changes
+nothing.
+
+| # | Blocker | Effect if it is the only thing you fix |
+|---|---|---|
+| B1 | `LIVE_TACHI_ENABLED` is not `true` and `PROOF_MODE` is not `live` | Nothing: the fixture adapter keeps simulating transitions. Both switches are required. |
+| B2 | `KILL_SWITCH` is `true` (or unset, which means `true`) | Live mode boots, but every broadcast is refused. Disarm it last, re-arm it after the run. |
+| B3 | No proof anchor: neither `HAT_ORACLE_URL` + `HAT_ORACLE_AUTH_TOKEN` nor `PROOF_RELAY_PUBLIC_KEYS` | **Live mode refuses to boot** ("live mode requires externally verifiable health"). Flipping B1 alone takes the site down, not live. |
+| B4 | `PROOF_RELAY_PUBLIC_KEYS` set without a running oracle | Boots and can report `executionReady: true`, but strict mode rejects every server-derived proof, so **no vault can connect** (400 signature verification). Relay keys are only safe together with the oracle that signs for them. |
+| B5 | The configured operator vault holds no locked collateral (the Vercel-configured vault reported 0 locked sats / 0 VTXOs on 2026-12-20, and is also a demo-list ref) | Live connect is refused with 409. Fund a disposable signet vault, register the funding outpoint (`operator-live.mts register`), lock collateral, allowlist that vault. |
+| B6 | `LENDER_XONLY_PUBKEY` is unset | Live **repay** fails closed (repay-to-self cannot extinguish debt). Draws/unlocks are unaffected, which makes this easy to miss until repayment day. |
+| B7 | Serverless hosting with no durable disk (the public site is on Vercel) | Positions, the write-ahead journal and seen-transaction claims live per container and can vanish or disagree between requests, breaking the crash-safety guarantee. Live writes belong on a single instance with a volume (Docker/Fly + `DB_BACKEND=sqlite`), or behind a Postgres `StorageBackend` that does not exist yet. |
+
+Related traps: `DB_BACKEND=json` makes live mode refuse to boot (B8 in the
+review; not currently set anywhere public). `fly.toml` also ships fixture
+defaults on purpose — see the comment there. The full ordered procedure is
+the live execution runbook below plus the oracle/lender setup in the
+hardening checklist; verify with `corepack pnpm live:check` (read-only,
+must pass every blocking check, including "Vault holds locked value")
+before disarming the kill switch. Live mode today is **operator-signed**:
+the borrower does not sign in the browser, recorded live draws are borrower
+self-transfers (no lender funds move), and no live repay or unlock is
+recorded yet. See docs/spikes-2026-12-20.md for what would change that.
 
 ## Smoke test
 

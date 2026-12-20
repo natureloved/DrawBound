@@ -64,10 +64,10 @@ async function render() {
     await page.screenshot({ path: path.resolve("public/brand/logo-mark-128.png"), omitBackground: true });
     console.log("Rendered public/brand/logo-mark-128.png (128x128)");
 
-    // 4. Also copy banner.png to src/app/opengraph-image.png and src/app/twitter-image.png
-    fs.copyFileSync(path.resolve("public/brand/banner.png"), path.resolve("src/app/opengraph-image.png"));
-    fs.copyFileSync(path.resolve("public/brand/banner.png"), path.resolve("src/app/twitter-image.png"));
-    console.log("Copied to src/app/opengraph-image.png and src/app/twitter-image.png");
+    // No src/app/opengraph-image.png / twitter-image.png copies: layout.tsx
+    // already sets openGraph.images and twitter.images explicitly to
+    // /brand/banner.png, so the file-convention duplicates (byte-identical,
+    // removed 2026-12-20) only drifted. One banner, one source of truth.
   } finally {
     await browser.close();
   }

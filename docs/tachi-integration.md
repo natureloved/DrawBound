@@ -18,7 +18,7 @@ Only install a tagged release or an explicitly reviewed commit. Before using the
 
 - `FixtureTachiAdapter` emits TAURUS-shaped vault references and SatVM-shaped transition references for rehearsal (default mode).
 - `LiveTachiAdapter` is the real integration: `getVaultState` reads locked VTXOs for a real vault via `TachiHttpClient.getLockedVtxos`; `submitCreditTransition` broadcasts a signed `txHex` via `TachiHttpClient.broadcastTxSync` and records the real transaction hash. It is selected by `getTachiAdapter()` when `LIVE_TACHI_ENABLED=true` or `PROOF_MODE=live`.
-- `fixtureTransport` preserves the `readState` / `submitTransition` contract expected by SDK, JSON-RPC, or CLI transports. `rpc-transport` / `cli-transport` / `sdk-transport` write paths remain intentional fail-closed stubs pending official method verification — they must never fake a broadcast.
+- The former `rpc-transport` / `cli-transport` / `sdk-transport` / `fixture-transport` stubs were removed 2026-12-20: nothing imported them (the live path is `LiveTachiAdapter` + `live-client`/`sdk-client`), and a fail-closed stub that no code can reach is dead weight, not a safety gate. `TACHI_RPC_URL` / `TACHI_CLI_PATH` went with them.
 - `TachiHttpClient` remains available as a dependency-free HTTP boundary for diagnostics and fallback.
 - `createTachiSdkClient` constructs the official `@tachibtc/tachi-sdk-ts@0.2.1` client from `TACHI_BASE_URL` or the selected documented network.
 - `scripts/spike-tachi.ts` uses the official SDK for read-only health, live-validator, and Bitcoin RPC checks; `scripts/spike-taurus.ts` checks the Taurus vault derivation and Signet validator quorum.

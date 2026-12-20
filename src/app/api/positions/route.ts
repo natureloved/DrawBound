@@ -7,6 +7,7 @@ import { resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody,
 import { canonicalVaultRef } from "@/lib/wallet/address";
 import { isDemoVault } from "@/lib/demo";
 import { calculateCreditLimit } from "@/lib/domain/covenant";
+import { restoreKeyHashFor } from "@/lib/auth/possession";
 import { env } from "@/lib/config/env";
 import type { CreditPosition } from "@/lib/domain/types";
 
@@ -78,6 +79,8 @@ async function getHandler(request: Request) {
           demo,
           sessionPublicKey: session.publicKey,
           ownershipAddress: session.ownershipAddress,
+          restoreKeyHash: demo ? undefined : restoreKeyHashFor(session.publicKey),
+          collateralBasis: isLiveMode() ? "live-chain-read" : "modeled",
         });
       }
     }

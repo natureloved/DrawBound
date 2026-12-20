@@ -1,16 +1,14 @@
 import { NextResponse } from "next/server";
-import { fixtureProof } from "@/lib/proofs/fixtures";
+import { deriveHealthProof } from "@/lib/proofs/derive";
 import { normalizeProof } from "@/lib/proofs/normalize";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { getPosition, setProof } from "@/lib/store";
 import { isLiveMode } from "@/lib/tachi";
-import { resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, unauthorized } from "@/app/api/_lib/http";
+import { badRequest, resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, unauthorized } from "@/app/api/_lib/http";
 import { env } from "@/lib/config/env";
 
 export const dynamic = "force-dynamic";
-
-const kinds = ["healthy", "unhealthy", "stale", "invalid"] as const;
 
 /**
  * POST /api/proofs — refresh the loan-health attestation for the SESSION's position.
@@ -20,11 +18,14 @@ const kinds = ["healthy", "unhealthy", "stale", "invalid"] as const;
  *
  * Modes:
  *   - live mode (or body.live): real chain read / configured HAT oracle.
- *   - fixture mode: body.kind selects a deterministic rehearsal proof
- *     (healthy | unhealthy | stale | invalid) bound to the session position.
- *   - body.proof: an externally supplied envelope; normalized and verified.
- *     In strict mode (PROOF_RELAY_PUBLIC_KEYS set) it must carry a valid
- *     allowlisted Schnorr signature or verification fails (422).
+ *   - fixture mode: a debt-aware proof derived from the session position's
+ *     own collateral/debt. Caller-selected fixture kinds (healthy/unhealthy/
+ *     stale/invalid) were removed: they let a caller stamp an arbitrary
+ *     health onto a position, which the next draw then ignored anyway.
+ *   - body.proof: an externally supplied envelope, accepted only in strict
+ *     mode (PROOF_RELAY_PUBLIC_KEYS set), bound to this position/vault, and
+ *     carrying a valid allowlisted Schnorr signature (else 400/422). An
+ *     unsigned caller-supplied proof is never stored.
  */
 /**
  * GET is not a read: refreshing a proof mutates position state, so the route
@@ -48,9 +49,19 @@ async function postHandler(request: Request) {
   const current = await getPosition(session.positionId);
   if (!current) return unauthorized("Session references an unknown position; reconnect");
 
+  if (body.kind !== undefined) {
+    return badRequest("Fixture proof kinds were removed; POST without kind to refresh the debt-aware proof for your position");
+  }
+
   let proof;
   if (body.proof) {
+    if (env.proofRelayPublicKeys().length === 0) {
+      return badRequest("Externally supplied proofs are only accepted in strict mode (PROOF_RELAY_PUBLIC_KEYS set) with an allowlisted oracle signature");
+    }
     proof = normalizeProof(body.proof);
+    if (proof.positionId !== current.id || proof.collateralRef !== current.vaultRef) {
+      return badRequest("Supplied proof is not bound to this session position and vault");
+    }
   } else if (isLiveMode() || body.live === true) {
     try {
       proof = await fetchLiveLoanHealthProof({
@@ -73,8 +84,7 @@ async function postHandler(request: Request) {
       );
     }
   } else {
-    const kind = kinds.includes(body.kind as (typeof kinds)[number]) ? (body.kind as (typeof kinds)[number]) : "healthy";
-    proof = fixtureProof(kind, { positionId: current.id, collateralRef: current.vaultRef });
+    proof = deriveHealthProof(current);
   }
 
   if (!verifyNormalizedProof(proof)) {
@@ -87,7 +97,7 @@ async function postHandler(request: Request) {
     // Never claim an oracle that is not configured: `source` is the proof's own
     // label, `basis` says what this server actually had available.
     source: proof.source ?? "unsigned",
-    basis: env.hatOracleUrl() ? "oracle-attestation" : isLiveMode() ? "live-chain-read" : "official-proof-fixture",
+    basis: env.hatOracleUrl() ? "oracle-attestation" : current.collateralBasis === "modeled" || !isLiveMode() ? "modeled-collateral" : "live-chain-read",
     mode: isLiveMode() ? "LIVE" : "FIXTURE",
   });
 }

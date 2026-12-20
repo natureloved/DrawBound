@@ -27,6 +27,10 @@ async function postHandler(request: Request) {
   const { position: before, amount, nonce, session } = auth.value;
 
   if (amount < 0) return badRequest("Repay amount cannot be negative");
+  // A zero repay used to ALLOW and advance the nonce, burning the next
+  // legitimate transition's nonce for no repayment. Reject before any
+  // idempotency/journal state is touched.
+  if (amount === 0) return badRequest("Repay amount must be at least 1 unit");
   // Repayment is always permitted (even while FROZEN) and capped at the outstanding debt.
 
   // Bound to the signer's public key (BIP-340 signatures are randomized, so the

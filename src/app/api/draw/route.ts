@@ -9,6 +9,7 @@ import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { env } from "@/lib/config/env";
 import { authenticateAction } from "@/lib/auth/action-auth";
+import { restoreKeyHashFor } from "@/lib/auth/possession";
 import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
 import {
   isPendingReceipt,
@@ -96,6 +97,8 @@ async function postHandler(request: Request) {
       } else {
         const next = {
           ...atJournal,
+          // The session that created the debt is the restore credential.
+          restoreKeyHash: restoreKeyHashFor(auth.value.session.publicKey),
           debtUnits: atJournal.debtUnits + amount,
           state: "ACTIVE" as const,
           exitStatus: "LOCKED" as const,
@@ -233,6 +236,7 @@ async function postHandler(request: Request) {
     // no ledger entry, receipt, or journal record.
     const next = {
       ...current,
+      restoreKeyHash: restoreKeyHashFor(auth.value.session.publicKey),
       debtUnits: current.debtUnits + amount,
       state: "ACTIVE" as const,
       exitStatus: "LOCKED" as const,

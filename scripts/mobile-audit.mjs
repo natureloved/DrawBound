@@ -143,7 +143,11 @@ for (const device of DEVICES) {
         // Inline prose links are exempt: they are not standalone controls,
         // and stretching them to 44px would wreck the paragraph's rhythm.
         if (el.closest("p")) continue;
-        if (r.height < 44 || r.width < 44) {
+        // Checkbox/radio inside a label: the label is the touch target
+        // (tapping it toggles), so measure the label, not the box glyph.
+        const label = el.type === "checkbox" || el.type === "radio" ? el.closest("label") : null;
+        const rect = label ? label.getBoundingClientRect() : r;
+        if (rect.height < 44 || rect.width < 44) {
           const style = getComputedStyle(el);
           smallTargets.push({
             tag: el.tagName.toLowerCase(),
@@ -169,6 +173,8 @@ for (const device of DEVICES) {
       // Text inputs smaller than 16px trigger iOS auto-zoom on focus.
       const zoomable = [];
       for (const el of Array.from(document.querySelectorAll("input, textarea, select"))) {
+        // iOS zoom applies to text entry only, not checkbox/radio/range.
+        if (["checkbox", "radio", "range", "hidden", "button", "submit"].includes(el.type)) continue;
         const fs = parseFloat(getComputedStyle(el).fontSize);
         if (fs < 16) zoomable.push({ tag: el.tagName.toLowerCase(), fs: Math.round(fs * 10) / 10, placeholder: el.placeholder?.slice(0, 30) ?? "" });
       }
