@@ -67,13 +67,13 @@ export default function Home() {
 
       <main>
       {/* HERO */}
-      <section aria-label="DrawBound overview" className="relative pt-[calc(var(--safe-top)+5rem)] pb-16 sm:pt-32 lg:pt-40 lg:pb-28 overflow-hidden">
+      <section aria-label="DrawBound overview" className="relative pt-[calc(var(--safe-top)+6rem)] pb-14 sm:pt-28 lg:pt-32 lg:pb-20 overflow-hidden">
         <div className="max-w-7xl mx-auto relative z-10 px-4 sm:px-6 lg:px-10">
-          <div className="grid lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+          <div className="grid lg:grid-cols-12 gap-10 lg:gap-8 items-start">
             {/* Left: Headline */}
             <div className="lg:col-span-7">
               <motion.div
-                className="section-label mb-6 sm:mb-8"
+                className="section-label mb-6 sm:mb-8 max-w-full whitespace-nowrap"
                 initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduced ? { duration: 0.25 } : { ...SPRING, delay: 0 }}
@@ -167,7 +167,7 @@ export default function Home() {
       </section>
 
       {/* CONTENT — thesis, how, proof, architecture, CTA, footer (unchanged) */}
-      <section id="thesis" aria-labelledby="thesis-heading" className="relative py-16 sm:py-24 lg:py-36 px-4 sm:px-6 lg:px-10">
+      <section id="thesis" aria-labelledby="thesis-heading" className="relative py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-10">
         <div className="max-w-5xl mx-auto">
           <div className="reveal section-label mb-8">01 / Thesis</div>
           <div className="grid lg:grid-cols-12 gap-10">
@@ -241,7 +241,7 @@ export default function Home() {
       </section>
 
       {/* HOW IT WORKS */}
-      <section id="how" aria-labelledby="how-heading" className="section-ash relative py-16 sm:py-24 lg:py-36 px-4 sm:px-6 lg:px-10">
+      <section id="how" aria-labelledby="how-heading" className="section-ash relative py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-10">
         <div className="max-w-7xl mx-auto">
           <div className="max-w-3xl mb-16">
             <div className="reveal section-label mb-6">02 / Mechanism</div>
@@ -332,7 +332,7 @@ export default function Home() {
       </section>
 
       {/* PROOF MECHANISM */}
-      <section id="proof" aria-labelledby="proof-heading" className="relative py-16 sm:py-24 lg:py-36 px-4 sm:px-6 lg:px-10">
+      <section id="proof" aria-labelledby="proof-heading" className="relative py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-10">
         <div className="max-w-7xl mx-auto">
           <div className="grid lg:grid-cols-12 gap-12 lg:gap-16 items-start">
             {/* Left: Explanation. min-w-0 lets the column shrink below its
@@ -425,15 +425,16 @@ export default function Home() {
                 </div>
                 <div className="code-block p-4 sm:p-5 overflow-x-auto" tabIndex={0} aria-label="Covenant draw gate logic, simplified TypeScript sketch">
                   <pre style={{ margin: 0, whiteSpace: "pre" }}>
-                    <span className="code-comment">{"// Simplified sketch of src/lib/domain/covenant.ts"}</span>
+                    <span className="code-comment">{"// Simplified sketch of covenant.ts"}</span>
                     {"\n"}
                     <span className="code-keyword">function</span> <span className="code-fn">maxDrawUnits</span>(position) {"{"}
-                    {"\n"}  <span className="code-comment">{"// health cap: floor(collateral / (1.25 * satsPerUnit))"}</span>
+                    {"\n"}  <span className="code-comment">{"// health cap at the 125% floor"}</span>
                     {"\n"}  <span className="code-keyword">const</span> healthCap = Math.<span className="code-fn">floor</span>(
                     {"\n"}    (position.collateralSats * <span className="code-number">10000</span>) /
                     {"\n"}      (position.minHealthBps * satsPerUnit),
                     {"\n"}  );
-                    {"\n"}  <span className="code-keyword">const</span> ceiling = Math.<span className="code-fn">min</span>(position.creditLimitUnits, healthCap);
+                    {"\n"}  <span className="code-keyword">const</span> ceiling = Math.<span className="code-fn">min</span>(
+                    {"\n"}    position.creditLimitUnits, healthCap);
                     {"\n"}  <span className="code-keyword">return</span> Math.<span className="code-fn">max</span>(<span className="code-number">0</span>, ceiling - position.debtUnits);
                     {"\n"}
                     {"}"}
@@ -448,18 +449,18 @@ export default function Home() {
                   Simplified TypeScript sketch — the enforced gate is evaluateDraw/maxDrawUnits in
                   src/lib/domain/covenant.ts. There is no deployed Solidity contract.
                 </p>
-                <div className="mt-5 pt-5 border-t border-[var(--border-soft)] grid grid-cols-3 gap-4 text-center">
+                <div className="mt-5 pt-5 border-t border-[var(--border-soft)] grid grid-cols-3 gap-2 sm:gap-4 text-center">
                   <div>
                     <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Proof TTL</div>
-                    <div className="font-display text-lg text-[var(--gold)]">≤5 min</div>
+                    <div className="font-display text-base sm:text-lg whitespace-nowrap text-[var(--gold)]">≤5 min</div>
                   </div>
                   <div>
                     <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Network</div>
-                    <div className="font-display text-lg text-[var(--proof)]">Signet</div>
+                    <div className="font-display text-base sm:text-lg whitespace-nowrap text-[var(--proof)]">Signet</div>
                   </div>
                   <div>
                     <div className="font-mono text-xs text-[var(--text-dim)] uppercase tracking-wider mb-1">Mode</div>
-                    <div className="font-display text-lg text-[var(--cool)]">Fixture-first</div>
+                    <div className="font-display text-base sm:text-lg whitespace-nowrap text-[var(--cool)]">Fixture-first</div>
                   </div>
                 </div>
               </div>
@@ -469,7 +470,7 @@ export default function Home() {
       </section>
 
       {/* PROPERTIES */}
-      <section aria-labelledby="properties-heading" className="section-ash relative py-16 sm:py-24 lg:py-36 px-4 sm:px-6 lg:px-10">
+      <section aria-labelledby="properties-heading" className="section-ash relative py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-10">
         <div className="max-w-7xl mx-auto">
           <div className="max-w-3xl mb-16">
             <div className="reveal section-label mb-6">04 / Properties</div>
@@ -570,7 +571,7 @@ export default function Home() {
       </section>
 
       {/* ARCHITECTURE */}
-      <section id="architecture" aria-labelledby="architecture-heading" className="relative py-16 lg:py-28 px-4 sm:px-6 lg:px-10 scroll-mt-20">
+      <section id="architecture" aria-labelledby="architecture-heading" className="relative py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-10 scroll-mt-20">
         <div className="max-w-7xl mx-auto">
           <div className="max-w-3xl mb-12">
             <div className="reveal section-label mb-6">05 / Architecture</div>
@@ -704,7 +705,7 @@ export default function Home() {
       </section>
 
       {/* CTA */}
-      <section id="cta" aria-labelledby="cta-heading" className="relative py-16 sm:py-24 lg:py-36 px-4 sm:px-6 lg:px-10 overflow-hidden scroll-mt-20">
+      <section id="cta" aria-labelledby="cta-heading" className="relative py-14 sm:py-20 lg:py-24 px-4 sm:px-6 lg:px-10 overflow-hidden scroll-mt-20">
         <div
           className="ambient-glow"
           style={{
@@ -757,7 +758,7 @@ export default function Home() {
       </main>
 
       {/* FOOTER */}
-      <footer className="border-t border-[var(--border-soft)] py-12 px-6 lg:px-10 bg-[var(--bg-2)]">
+      <footer className="border-t border-[var(--border-soft)] py-12 px-4 sm:px-6 lg:px-10 bg-[var(--bg-2)]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-6">
           <div className="flex flex-wrap items-center gap-3 text-center sm:text-left justify-center sm:justify-start">
             <Link href="/" className="flex items-center gap-2.5 min-h-[44px]">

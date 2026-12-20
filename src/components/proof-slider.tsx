@@ -88,7 +88,7 @@ export function ProofSlider({
       <div className="pslider-top">
         <div
           className="pslider-bubble"
-          style={{ left: `${clamp(pct, 27, 73)}%` }}
+          style={{ left: `${clamp(pct, 30, 70)}%` }}
           aria-hidden="true"
         >
           {readout}
@@ -129,9 +129,7 @@ export function ProofSlider({
           {Array.from({ length: 9 }, (_, i) => (
             <i key={i} className="pslider-tick" style={{ left: `${(i + 1) * 10}%` }} />
           ))}
-          <div className="pslider-bound" style={{ left: `${limitPct}%` }}>
-            <span className="pslider-bound-flag" style={{ transform: `translateX(${limitPct < 15 ? "0%" : limitPct > 85 ? "-100%" : "-50%"})` }}>MAX DRAWABLE</span>
-          </div>
+          <div className="pslider-bound" style={{ left: `${limitPct}%` }} />
           <div className="pslider-thumb" style={{ left: `${pct}%` }}>
             <i />
             <i />
@@ -157,10 +155,8 @@ export function ProofSlider({
 
       <div className="pslider-scale" aria-hidden="true">
         <span>{minLabel}</span>
-        <span className="pslider-scale-limit" style={{ left: `${clamp(limitPct, 36, 58)}%` }}>
-          {limitLabel}
-        </span>
         <span>{maxLabel}</span>
+        <span className="pslider-scale-limit">{limitLabel}</span>
       </div>
     </div>
   );

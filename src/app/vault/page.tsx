@@ -870,7 +870,7 @@ export default function VaultPage() {
       </header>
 
       {/* Main Terminal Shell */}
-      <main className="pt-[calc(var(--safe-top)+5.25rem)] sm:pt-28 md:pt-32 pb-16 px-4 sm:px-6 lg:px-10 max-w-7xl mx-auto relative z-10">
+      <main className="pt-[calc(var(--safe-top)+5.5rem)] sm:pt-24 md:pt-28 pb-16 px-4 sm:px-6 lg:px-10 max-w-7xl mx-auto relative z-10">
         {/* Header Row */}
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-6 md:mb-8 pb-6 border-b border-[var(--border-soft)] gap-4">
           <div>
@@ -986,7 +986,7 @@ export default function VaultPage() {
         </AnimatePresence>
 
         {/* Row 1: Vault Connection Card & Collateral & Debt Position Card (Side-by-Side) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-start mb-8">
           {/* Box 1: Taurus Vault Connection Card */}
           <div className="card p-5 sm:p-7 flex flex-col justify-between">
             <div>

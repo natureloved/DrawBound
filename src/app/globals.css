@@ -817,13 +817,12 @@ td a,
   }
 }
 
-/* 5. Fixed header clearance: pt-28 (7rem) assumed a 4rem nav + breathing room.
-   On a phone that is dead space above the headline. */
-@media (max-width: 639px) {
-  main {
-    padding-top: 5.25rem;
-  }
-}
+/* 5. Fixed header clearance is owned by each page exactly once: the landing
+   hero section and the vault main carry their own top padding sized to the
+   4rem header plus one breathing step. A blanket `main` padding here stacked
+   on top of the hero padding and left ~99px of dead space under the header
+   on phones (label at 164px under a 65px header), so there is deliberately
+   no global main padding. */
 
 /* 6. Card padding. p-7 (1.75rem) eats a 375px screen; phones get p-5. */
 @media (max-width: 639px) {
@@ -912,9 +911,6 @@ code {
 /* 13. Landscape phones (short viewport): collapse the oversized hero padding
    so the terminal is usable without scrolling. */
 @media (max-height: 500px) and (orientation: landscape) {
-  main {
-    padding-top: 4.25rem;
-  }
   section.py-24 {
     padding-top: 3rem;
     padding-bottom: 3rem;
@@ -1368,9 +1364,9 @@ button, a, [role="button"] { -webkit-tap-highlight-color: rgba(11, 61, 46, 0.16)
 .gate-amt span { color: var(--text-muted); font-size: 15px; font-weight: 600; }
 /* ProofSlider: painted track + transparent native input (44px touch). */
 .pslider { margin-top: 6px; }
-.pslider-top { position: relative; min-height: 56px; }
+.pslider-top { position: relative; min-height: 104px; }
 .pslider-bubble {
-  position: absolute; bottom: 6px; transform: translateX(-50%);
+  position: absolute; bottom: 2px; transform: translateX(-50%);
   background: var(--accent); color: #fff; font-size: 12.5px; z-index: 5; font-weight: 700;
   font-variant-numeric: tabular-nums; white-space: nowrap;
   padding: 6px 12px; border-radius: 999px; pointer-events: none;
@@ -1383,7 +1379,7 @@ button, a, [role="button"] { -webkit-tap-highlight-color: rgba(11, 61, 46, 0.16)
 }
 .pslider.past .pslider-bubble { background: var(--bad); box-shadow: 0 6px 16px rgba(180, 35, 24, 0.3); }
 .pslider-gauge {
-  position: absolute; right: 0; bottom: 0; display: flex; align-items: flex-end; gap: 8px;
+  position: absolute; right: 0; bottom: 44px; display: flex; align-items: flex-end; gap: 8px;
 }
 .pslider-gauge-arc { transition: stroke-dasharray 0.18s ease, stroke 0.15s ease; }
 .pslider-needle { transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
@@ -1391,11 +1387,6 @@ button, a, [role="button"] { -webkit-tap-highlight-color: rgba(11, 61, 46, 0.16)
 .pslider-gauge-label b { font-size: 18px; font-variant-numeric: tabular-nums; color: var(--good); }
 .pslider.past .pslider-gauge-label b { color: var(--bad); }
 .pslider-gauge-label span { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-@media (max-width: 480px) {
-  .pslider-top { min-height: 104px; }
-  .pslider-gauge { bottom: 44px; }
-  .pslider-bubble { bottom: 2px; }
-}
 .pslider-trackwrap { position: relative; height: 48px; }
 .pslider-trackwrap.shake { animation: pslider-shake 0.4s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
 @keyframes pslider-shake {
@@ -1427,10 +1418,6 @@ button, a, [role="button"] { -webkit-tap-highlight-color: rgba(11, 61, 46, 0.16)
   position: absolute; top: -7px; bottom: -7px; width: 3px; transform: translateX(-50%);
   background: var(--bad); border-radius: 2px; z-index: 2;
 }
-.pslider-bound-flag {
-  position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
-  font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: var(--bad); white-space: nowrap;
-}
 .pslider-thumb {
   position: absolute; top: 50%; z-index: 3; width: 36px; height: 36px; border-radius: 50%;
   transform: translate(-50%, -50%); background: var(--accent);
@@ -1455,11 +1442,13 @@ button, a, [role="button"] { -webkit-tap-highlight-color: rgba(11, 61, 46, 0.16)
 .pslider-input::-moz-range-thumb { width: 44px; height: 48px; background: transparent; border: none; }
 .pslider-input:focus-visible { outline: 3px solid rgba(11, 61, 46, 0.45); outline-offset: 2px; border-radius: 999px; }
 .pslider-scale {
-  position: relative; display: flex; justify-content: space-between; height: 18px;
-  font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; margin-top: 2px;
+  display: flex; flex-wrap: wrap; row-gap: 2px; font-size: 11.5px;
+  color: var(--text-muted); font-variant-numeric: tabular-nums; margin-top: 2px;
 }
+.pslider-scale > span:nth-child(2) { margin-left: auto; }
 .pslider-scale-limit {
-  position: absolute; transform: translateX(-50%); color: var(--bad); font-weight: 700; white-space: nowrap;
+  flex-basis: 100%; text-align: center; color: var(--bad);
+  font-weight: 700; white-space: nowrap;
 }
 .gate-scale { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .gate-healthbar { height: 8px; border-radius: 4px; background: var(--border); margin: 16px 0 8px; overflow: hidden; }
@@ -1494,4 +1483,10 @@ header a, nav a, footer a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Small phones: the hero pill copy must fit one line at 320px without
+   clipping or wrapping the dot onto its own line. */
+@media (max-width: 379px) {
+  .section-label { font-size: 11px; padding: 6px 10px; gap: 6px; }
 }

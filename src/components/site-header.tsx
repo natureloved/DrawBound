@@ -230,7 +230,7 @@ export function SiteHeader() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4">
         <Link href="/" className="flex items-center gap-2.5 shrink-0">
           <LogoMark size={28} uid="Site" />
-          <span className="text-lg font-bold tracking-tight">DrawBound</span>
+          <span className="text-lg font-bold tracking-tight hidden xs:inline">DrawBound</span>
         </Link>
 
         <div className="hidden md:flex items-center gap-7 text-sm text-[var(--text-muted)]">
@@ -253,7 +253,7 @@ export function SiteHeader() {
             </svg>
             GitHub
           </a>
-          <Link href="/vault" className="btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold">
+          <Link href="/vault" className="btn-primary inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0">
             Open vault
           </Link>
           <MobileNav />
