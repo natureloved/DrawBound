@@ -35,8 +35,8 @@ importers:
         specifier: 0.2.1
         version: 0.2.1
       '@tachibtc/taurus-vault-core':
-        specifier: 0.3.4
-        version: 0.3.4(debug@4.4.3(supports-color@7.2.0))(react@19.1.1)(supports-color@7.2.0)(typescript@5.9.2)
+        specifier: 0.4.1
+        version: 0.4.1(debug@4.4.3(supports-color@7.2.0))(react@19.1.1)(supports-color@7.2.0)(typescript@5.9.2)
       bip322-js:
         specifier: ^4.0.1
         version: 4.0.1(typescript@5.9.2)
@@ -1096,8 +1096,8 @@ packages:
     resolution: {integrity: sha512-NOyaX44mhN63j9ERXweM/QU4tli+sdX9xLNVidG02mZbao+RSwjeSlVpXRXJhGJ84adWOTK/eMdcglOmosYpUA==}
     engines: {node: '>=22'}
 
-  '@tachibtc/taurus-vault-core@0.3.4':
-    resolution: {integrity: sha512-z4VcQxYOKzuKP/gpJV5HF3JeZsfbRwDeaWlYE6VhyXuYGWT8AwToJ9Cfhz82llYRbrB9EFOBGh/rK2ledjmDWQ==}
+  '@tachibtc/taurus-vault-core@0.4.1':
+    resolution: {integrity: sha512-lxFTCq2Rmf68cCeJG6dyk0ZoBZSsq+kenXfhDRGzEBo4kl/dtN2I8W7K5heEq3zKsCndvZWGunN94z54+ImE6Q==}
     engines: {node: '>=20.19'}
 
   '@tachibtc/taurus-wallet-aggregator@0.4.5':
@@ -3751,7 +3751,7 @@ snapshots:
 
   '@tachibtc/tachi-sdk-ts@0.2.1': {}
 
-  '@tachibtc/taurus-vault-core@0.3.4(debug@4.4.3(supports-color@7.2.0))(react@19.1.1)(supports-color@7.2.0)(typescript@5.9.2)':
+  '@tachibtc/taurus-vault-core@0.4.1(debug@4.4.3(supports-color@7.2.0))(react@19.1.1)(supports-color@7.2.0)(typescript@5.9.2)':
     dependencies:
       '@bitcoinerlab/secp256k1': 1.2.0
       '@tachibtc/taurus-wallet-aggregator': 0.4.5(debug@4.4.3(supports-color@7.2.0))(react@19.1.1)(supports-color@7.2.0)(typescript@5.9.2)
