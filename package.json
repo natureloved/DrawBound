@@ -31,8 +31,8 @@
     "health:check": "node scripts/proactive-health.mjs"
   },
   "dependencies": {
-    "@noble/curves": "^2.4.0",
-    "@noble/hashes": "^2.4.0",
+    "@noble/curves": "^2.5.1",
+    "@noble/hashes": "^2.5.1",
     "@tachibtc/tachi-sdk-ts": "0.2.1",
     "@tachibtc/taurus-vault-core": "0.3.4",
     "bip322-js": "^4.0.1",
