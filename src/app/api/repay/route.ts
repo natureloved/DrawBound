@@ -16,7 +16,7 @@ import { protocolNow } from "@/lib/domain/clock";
 import { preparePosition } from "@/lib/credit-observe";
 import { deriveHealthProof } from "@/lib/proofs/derive";
 import { authenticateAction } from "@/lib/auth/action-auth";
-import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
+import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody, validateTxHexField } from "@/app/api/_lib/http";
 import { addReceipt, commitTransition, forgetProcessedDraw, deleteTransitionJournal, journalIdForFingerprint, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
 export const dynamic = "force-dynamic";
 
@@ -25,6 +25,8 @@ async function postHandler(request: Request) {
   if (limited) return limited;
 
   const body = await readJsonBody(request);
+  const txHexError = validateTxHexField(body);
+  if (txHexError) return txHexError;
   const auth = await authenticateAction(request, body, "REPAY");
   if (!auth.ok) return auth.response;
   const { position: before, amount, nonce, session } = auth.value;

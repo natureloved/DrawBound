@@ -1,7 +1,7 @@
 import type { LoanHealthProof } from "../domain/types";
 import { normalizeProof } from "./normalize";
 import { readTachiSnapshot } from "../tachi/read-only";
-import { deriveHealthProof } from "./derive";
+import { deriveHealthProof, MAX_HEALTH_BPS } from "./derive";
 import { env } from "../config/env";
 import { TachiLiveError } from "../tachi/errors";
 
@@ -29,7 +29,6 @@ export interface OracleProofRequest {
  * so an oracle asserting a value above this is malformed (or manipulating the
  * gate) rather than merely optimistic.
  */
-const MAX_HEALTH_BPS = 65_000;
 
 /**
  * A configured oracle that cannot attest is a denial, not a downgrade.
@@ -120,6 +119,11 @@ export async function fetchLiveLoanHealthProof(
       proof.positionId !== request.positionId ||
       proof.collateralRef !== request.vaultRef ||
       proof.network !== network ||
+      // Debt is caller-asserted to the oracle, so the returned proof must
+      // carry exactly the debt this server asked about, labeled as such.
+      // A proof minted (e.g. with a leaked token) for lower debt is refused.
+      proof.debtUnits !== (request.debtUnits ?? 0) ||
+      proof.debtBasis !== "caller-asserted" ||
       proof.verification !== "VERIFIED" ||
       !proof.signature ||
       !proof.oraclePubkey ||

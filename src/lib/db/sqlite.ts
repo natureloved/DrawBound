@@ -9,6 +9,10 @@ import type {
 } from "../domain/types";
 import {
   MAX_DEMO_POSITIONS,
+  MAX_JOURNAL_ENTRIES,
+  MAX_POSITIONS,
+  MAX_RECEIPTS,
+  PositionCapacityError,
   MAX_PROCESSED_DRAWS,
   MAX_PROOFS,
   MAX_SEEN_TXS,
@@ -174,6 +178,29 @@ export class SqliteStorageRepository {
     for (const row of ordered.slice(0, count - cap)) remove.run(row.k);
   }
 
+  /**
+   * Prune oldest DENY receipts beyond the cap. ALLOW and pending/reconcile
+   * receipts are preserved (audit trail / operator evidence); the JSON
+   * document check mirrors isPendingOrReconcileReceipt in storage.ts.
+   */
+  private pruneReceipts(database: DatabaseSyncLike, protectId?: string): void {
+    const count = (database.prepare("SELECT COUNT(*) AS n FROM receipts").get() as { n: number }).n;
+    const excess = count - MAX_RECEIPTS;
+    if (excess <= 0) return;
+    database
+      .prepare(
+        `DELETE FROM receipts WHERE seq IN (
+           SELECT seq FROM receipts
+           WHERE id != ?
+             AND json LIKE '%"result":"DENY"%'
+             AND json NOT LIKE '%:pending:%'
+             AND json NOT LIKE '%:reconcile:%'
+           ORDER BY seq ASC LIMIT ?
+         )`,
+      )
+      .run(protectId ?? "", excess);
+  }
+
   // --- Positions ---
 
   async getPosition(positionId: string): Promise<CreditPosition | null> {
@@ -214,6 +241,11 @@ export class SqliteStorageRepository {
   async savePosition(position: CreditPosition): Promise<CreditPosition> {
     const database = await this.open();
     const canonical = { ...position, vaultRef: canonicalVaultRef(position.vaultRef) };
+    const exists = database.prepare("SELECT id FROM positions WHERE id = ?").get(canonical.id);
+    if (!exists) {
+      const count = (database.prepare("SELECT COUNT(*) AS n FROM positions").get() as { n: number }).n;
+      if (count >= MAX_POSITIONS) throw new PositionCapacityError();
+    }
     database.prepare("INSERT OR REPLACE INTO positions (id, json) VALUES (?, ?)").run(canonical.id, JSON.stringify(canonical));
     return structuredClone(canonical);
   }
@@ -299,7 +331,10 @@ export class SqliteStorageRepository {
 
   async addReceipt(receipt: DecisionReceipt): Promise<void> {
     const database = await this.open();
-    database.prepare("INSERT INTO receipts (id, position_id, json) VALUES (?, ?, ?)").run(receipt.id, receipt.positionId, JSON.stringify(receipt));
+    this.transaction(database, () => {
+      database.prepare("INSERT INTO receipts (id, position_id, json) VALUES (?, ?, ?)").run(receipt.id, receipt.positionId, JSON.stringify(receipt));
+      this.pruneReceipts(database, receipt.id);
+    });
   }
 
   /**
@@ -311,6 +346,7 @@ export class SqliteStorageRepository {
     this.transaction(database, () => {
       database.prepare("INSERT OR REPLACE INTO positions (id, json) VALUES (?, ?)").run(position.id, JSON.stringify(position));
       database.prepare("INSERT INTO receipts (id, position_id, json) VALUES (?, ?, ?)").run(receipt.id, receipt.positionId, JSON.stringify(receipt));
+      this.pruneReceipts(database, receipt.id);
       if (journalId) database.prepare("DELETE FROM transition_journal WHERE id = ?").run(journalId);
     });
   }
@@ -388,6 +424,17 @@ export class SqliteStorageRepository {
   async prepareJournal(entry: TransitionJournalEntry): Promise<TransitionJournalEntry | null> {
     const database = await this.open();
     return this.transaction(database, () => {
+      const existingRow = database.prepare("SELECT json FROM transition_journal WHERE id = ?").get(entry.id) as
+        | { json: string }
+        | undefined;
+      if (!existingRow) {
+        const count = (database.prepare("SELECT COUNT(*) AS n FROM transition_journal").get() as { n: number }).n;
+        if (count >= MAX_JOURNAL_ENTRIES) {
+          throw new Error(
+            `Transition journal capacity reached (${MAX_JOURNAL_ENTRIES}); refusing to journal a new broadcast until an operator resolves pending entries`,
+          );
+        }
+      }
       const inserted = database
         .prepare("INSERT INTO transition_journal (id, position_id, json) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")
         .run(entry.id, entry.positionId, JSON.stringify(entry));
@@ -409,10 +456,58 @@ export class SqliteStorageRepository {
     database.prepare("DELETE FROM transition_journal WHERE id = ?").run(id);
   }
 
-  async listJournals(): Promise<TransitionJournalEntry[]> {
+  async listJournals(page?: PageOptions): Promise<TransitionJournalEntry[]> {
     const database = await this.open();
-    const rows = database.prepare("SELECT json FROM transition_journal ORDER BY id").all() as Array<{ json: string }>;
+    const { limit, offset } = page ? normalizePage(page) : { limit: -1, offset: 0 };
+    const rows = database
+      .prepare("SELECT json FROM transition_journal ORDER BY id LIMIT ? OFFSET ?")
+      .all(limit, offset) as Array<{ json: string }>;
     return rows.map((row) => JSON.parse(row.json) as TransitionJournalEntry);
+  }
+
+  async countJournals(): Promise<number> {
+    const database = await this.open();
+    return (database.prepare("SELECT COUNT(*) AS n FROM transition_journal").get() as { n: number }).n;
+  }
+
+  async getPendingReceipts(page?: PageOptions): Promise<DecisionReceipt[]> {
+    const database = await this.open();
+    const { limit, offset } = page ? normalizePage(page) : { limit: -1, offset: 0 };
+    const rows = database
+      .prepare(
+        `SELECT json FROM receipts
+         WHERE json LIKE '%:pending:%' OR json LIKE '%:reconcile:%'
+         ORDER BY seq DESC LIMIT ? OFFSET ?`,
+      )
+      .all(limit, offset) as Array<{ json: string }>;
+    return rows.map((row) => JSON.parse(row.json) as DecisionReceipt);
+  }
+
+  async countPendingReceipts(): Promise<number> {
+    const database = await this.open();
+    const row = database
+      .prepare(
+        "SELECT COUNT(*) AS n FROM receipts WHERE json LIKE '%:pending:%' OR json LIKE '%:reconcile:%'",
+      )
+      .get() as { n: number };
+    return row.n;
+  }
+
+  async listFrozenPositions(page?: PageOptions): Promise<CreditPosition[]> {
+    const database = await this.open();
+    const { limit, offset } = page ? normalizePage(page) : { limit: -1, offset: 0 };
+    const rows = database
+      .prepare("SELECT json FROM positions WHERE json LIKE '%\"state\":\"FROZEN\"%' ORDER BY id LIMIT ? OFFSET ?")
+      .all(limit, offset) as Array<{ json: string }>;
+    return rows.map((row) => JSON.parse(row.json) as CreditPosition);
+  }
+
+  async countFrozenPositions(): Promise<number> {
+    const database = await this.open();
+    const row = database
+      .prepare("SELECT COUNT(*) AS n FROM positions WHERE json LIKE '%\"state\":\"FROZEN\"%'" )
+      .get() as { n: number };
+    return row.n;
   }
 
   async pruneDemoPositions(keep = MAX_DEMO_POSITIONS): Promise<string[]> {

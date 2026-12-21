@@ -30,7 +30,15 @@ export interface OracleAttestationRequest {
   vaultRef: string;
   positionId: string;
   network?: string;
-  /** Drawn debt in credit units. */
+  /**
+   * Drawn debt in credit units, asserted by the authenticated caller. The
+   * oracle cannot independently verify debt (it is DrawBound server state),
+   * so the signed proof labels it debtBasis "caller-asserted" and binds the
+   * figure into the digest; the app rejects proofs whose asserted debt does
+   * not equal the position debt it asked about. A leaked oracle token can
+   * therefore mint a healthy-looking proof for debt 0, but that proof is
+   * useless against an indebted position: the debt figure will not match.
+   */
   debtUnits?: number;
   /** Collateral sats observed from a verified locked-VTXO chain read. */
   collateralSats: number;
@@ -163,7 +171,7 @@ export function buildSignedHealthAttestation(
       collateralSats: request.collateralSats,
       debtUnits,
     },
-    { network: request.network, now, source: "oracle" },
+    { network: request.network, now, source: "oracle", debtBasis: "caller-asserted" },
   );
 
   const signature = bytesToHex(schnorr.sign(hexToBytes(proof.digest), hexToBytes(privateKeyHex)));

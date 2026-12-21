@@ -4,7 +4,7 @@ import { assertPositionInvariants } from "@/lib/domain/invariants";
 import { createReceipt, createReceiptId } from "@/lib/receipts/create";
 import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
 import { calculateCreditLimit } from "@/lib/domain/covenant";
-import { applyDrawIssuance, parseLoanTerms, presentCredit } from "@/lib/domain/credit";
+import { applyDrawIssuance, isValidLoanTerms, presentCredit, serverLoanTerms } from "@/lib/domain/credit";
 import { protocolNow } from "@/lib/domain/clock";
 import { preparePosition } from "@/lib/credit-observe";
 import { deriveHealthProof } from "@/lib/proofs/derive";
@@ -12,8 +12,8 @@ import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { env } from "@/lib/config/env";
 import { authenticateAction } from "@/lib/auth/action-auth";
-import { restoreKeyHashFor } from "@/lib/auth/possession";
-import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
+import { matchesRestoreKeyHash, restoreKeyHashFor } from "@/lib/auth/possession";
+import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody, validateTxHexField } from "@/app/api/_lib/http";
 import {
   isPendingReceipt,
   pendingTransitionRef,
@@ -30,6 +30,7 @@ import {
   journalIdForFingerprint,
   getPosition,
   getProcessedDraw,
+  getTransitionJournal,
   rememberProcessedDraw,
   savePosition,
   setProof,
@@ -39,11 +40,34 @@ import {
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Restore-pin policy on an ALLOW draw: the drawing session becomes the
+ * restore credential only when no pin exists, it already holds the pin, or
+ * it proved bound vault ownership at connect. A session that somehow draws
+ * on a position pinned to another key must not overwrite that pin and lock
+ * the owner out.
+ */
+function restorePinForDraw(
+  position: CreditPosition,
+  session: { publicKey: string; ownershipVerified: boolean },
+): string {
+  if (
+    !position.restoreKeyHash ||
+    session.ownershipVerified ||
+    matchesRestoreKeyHash(position.restoreKeyHash, session.publicKey)
+  ) {
+    return restoreKeyHashFor(session.publicKey);
+  }
+  return position.restoreKeyHash;
+}
+
 async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
   const body = await readJsonBody(request);
+  const txHexError = validateTxHexField(body);
+  if (txHexError) return txHexError;
   const auth = await authenticateAction(request, body, "DRAW");
   if (!auth.ok) return auth.response;
   const { position: before, amount, nonce } = auth.value;
@@ -98,11 +122,27 @@ async function postHandler(request: Request) {
           await savePosition({ ...atJournal, state: previousReceipt.previousState });
         }
       } else {
-        const issued = applyDrawIssuance(atJournal, amount, protocolNow(), atJournal.loanTerms);
+        // Apply the exact server terms journaled before broadcast. The
+        // position itself has no terms on a first draw, and operator env
+        // config may have changed since submission; falling back to
+        // atJournal.loanTerms/defaults would silently re-price the loan.
+        const journal = await getTransitionJournal(journalIdForFingerprint(fingerprint));
+        const journalTerms = journal?.loanTerms;
+        if (journalTerms !== undefined && !isValidLoanTerms(journalTerms)) {
+          return NextResponse.json({
+            decision: "DENY",
+            reason: "Reconciled draw committed on chain but its journaled loan terms are malformed; reconcile manually",
+            receipt: previousReceipt,
+            position: atJournal,
+            pendingTxHash,
+            reconcile: true,
+            idempotent: true,
+          });
+        }
+        const issued = applyDrawIssuance(atJournal, amount, protocolNow(), journalTerms ?? atJournal.loanTerms);
         const next = {
           ...issued,
-          // The session that created the debt is the restore credential.
-          restoreKeyHash: restoreKeyHashFor(auth.value.session.publicKey),
+          restoreKeyHash: restorePinForDraw(atJournal, auth.value.session),
           state: "ACTIVE" as const,
           exitStatus: "LOCKED" as const,
           drawCount: atJournal.drawCount + 1,
@@ -241,26 +281,20 @@ async function postHandler(request: Request) {
     // Compute and assert the post-draw position BEFORE broadcast. Asserting
     // after the daemon commits would strand a real chain transition with
     // no ledger entry, receipt, or journal record.
-    let terms = current.loanTerms;
-    if (!terms) {
-      try {
-        terms = parseLoanTerms(
-          {
-            preset: typeof body.loanPreset === "string" ? body.loanPreset : undefined,
-            interestRateBps: typeof body.interestRateBps === "number" ? body.interestRateBps : undefined,
-            termDays: typeof body.termDays === "number" ? body.termDays : undefined,
-            scheduleKind: typeof body.scheduleKind === "string" ? body.scheduleKind : undefined,
-          },
-          protocolNow(),
-        );
-      } catch (error) {
-        return deny(error instanceof Error ? error.message : "Invalid loan terms");
-      }
-    }
+    // Loan terms are operator-configured on the server, never borrower-
+    // chosen: any loanPreset/interestRateBps/termDays/scheduleKind fields
+    // in the request body are ignored (old clients keep working) and the
+    // applied server terms are disclosed in the response credit. A draw
+    // against zero debt (first draw, or re-draw after payoff) locks fresh
+    // server terms; additional draws keep the open loan's locked terms.
+    const terms =
+      !current.loanTerms || (current.totalDebtUnits ?? current.debtUnits) === 0
+        ? serverLoanTerms(protocolNow())
+        : current.loanTerms;
     const issued = applyDrawIssuance(current, amount, protocolNow(), terms);
     const next = {
       ...issued,
-      restoreKeyHash: restoreKeyHashFor(auth.value.session.publicKey),
+      restoreKeyHash: restorePinForDraw(current, auth.value.session),
       state: "ACTIVE" as const,
       exitStatus: "LOCKED" as const,
       drawCount: current.drawCount + 1,
@@ -283,6 +317,7 @@ async function postHandler(request: Request) {
       nonce,
       fingerprint,
       proofDigest: freshProof.digest,
+      loanTerms: terms,
       txHex,
       vaultRef: current.vaultRef,
       requireTxHexInLiveMode: true,

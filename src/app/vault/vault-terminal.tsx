@@ -52,6 +52,12 @@ type CreditView = {
     openedAt: string;
     maturityAt: string;
   } | null;
+  serverTerms?: {
+    preset: string;
+    interestRateBps: number;
+    termDays: number;
+    scheduleKind: string;
+  };
   schedule?: Array<{
     index: number;
     kind: string;
@@ -319,7 +325,6 @@ export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: bool
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(0);
   const [credit, setCredit] = useState<CreditView | null>(null);
-  const [loanPreset, setLoanPreset] = useState("standard");
 
   const isLive = adapterMode === "live";
   // Motion consent: spring-based feedback is replaced by instant state
@@ -870,10 +875,9 @@ export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: bool
         nonce,
         signature,
         ...(txHex ? { txHex } : {}),
-        ...(action === "DRAW" && !position.loanTerms ? { loanPreset } : {}),
       });
     },
-    [session, position, customTxHex, run, loanPreset],
+    [session, position, customTxHex, run],
   );
 
   const handleDraw = () => {
@@ -1487,7 +1491,7 @@ export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: bool
               <div className="grid grid-cols-2 gap-3 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)] text-xs font-mono">
                 <div>HAT/RIP proof: <strong>{proof?.source ?? "-"} · {proof?.verification ?? "-"}</strong></div>
                 <div>Payoff: <strong>{credit?.payoffUnits ?? obligationUnits} dbSTRC</strong></div>
-                <div>APR: <strong>{credit?.terms ? `${(credit.terms.interestRateBps / 100).toFixed(2)}%` : "set on first draw"}</strong></div>
+                <div>APR: <strong>{credit?.terms ? `${(credit.terms.interestRateBps / 100).toFixed(2)}%` : credit?.serverTerms ? `${(credit.serverTerms.interestRateBps / 100).toFixed(2)}% (server-set, locks on first draw)` : "server-set on first draw"}</strong></div>
                 <div>Maturity: <strong>{credit?.terms ? formatDate(credit.terms.maturityAt) : "-"}</strong></div>
               </div>
               {(position.state === "DEFAULTED" || position.state === "LIQUIDATING" || credit?.recourse) && (
@@ -1538,18 +1542,14 @@ export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: bool
 
             <div className="grid md:grid-cols-2 gap-5 mb-6">
               <div>
-                <label htmlFor="loan-preset" className="block text-xs font-mono text-[var(--text-muted)] mb-2">Loan terms</label>
-                <select
-                  id="loan-preset"
-                  className="vault-input mb-3"
-                  value={position?.loanTerms?.preset ?? loanPreset}
-                  disabled={!position || Boolean(position.loanTerms)}
-                  onChange={(e) => setLoanPreset(e.target.value)}
-                >
-                  <option value="short">30-day · 5.00% APR · bullet</option>
-                  <option value="standard">90-day · 8.00% APR · bullet</option>
-                  <option value="installment">180-day · 12.00% APR · monthly</option>
-                </select>
+                <div className="block text-xs font-mono text-[var(--text-muted)] mb-2">Loan terms (server-set)</div>
+                <div className="vault-input mb-3" aria-label="Server-set loan terms">
+                  {position?.loanTerms
+                    ? `${position.loanTerms.termDays}-day · ${(position.loanTerms.interestRateBps / 100).toFixed(2)}% APR · ${position.loanTerms.scheduleKind.toLowerCase()} · matures ${formatDate(position.loanTerms.maturityAt)}`
+                    : credit?.serverTerms
+                      ? `${credit.serverTerms.termDays}-day · ${(credit.serverTerms.interestRateBps / 100).toFixed(2)}% APR · ${credit.serverTerms.scheduleKind.toLowerCase()} · locks on first draw`
+                      : "Connect a vault to see the server-set terms"}
+                </div>
                 <label htmlFor="draw-amount" className="block text-xs font-mono text-[var(--text-muted)] mb-2">Issue dbSTRC (Credit Units)</label>
                 <div className="amount-input">
                   <input

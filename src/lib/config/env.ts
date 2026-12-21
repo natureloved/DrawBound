@@ -63,6 +63,9 @@ const envSchema = z.object({
   MIN_HEALTH_BPS: z.coerce.number().int().positive().default(12500),
   DEFAULT_INTEREST_RATE_BPS: z.coerce.number().int().nonnegative().max(10_000).default(800),
   DEFAULT_TERM_DAYS: z.coerce.number().int().positive().max(3650).default(90),
+  // Operator-set repayment schedule for new loans. Borrower requests cannot
+  // choose rate, term, or schedule; these env values are the loan terms.
+  DEFAULT_SCHEDULE_KIND: z.enum(["BULLET", "INSTALLMENT"]).default("BULLET"),
   LIQUIDATION_HEALTH_BPS: z.coerce.number().int().positive().default(11000),
   LIQUIDATION_PENALTY_BPS: z.coerce.number().int().nonnegative().max(10_000).default(500),
   TAURUS_CSV_BLOCKS: z.coerce.number().int().positive().max(100_000).default(1008),
@@ -352,10 +355,21 @@ export const env = {
     return readInt("MIN_HEALTH_BPS", 12500);
   },
   defaultInterestRateBps(): number {
-    return readNonNegativeInt("DEFAULT_INTEREST_RATE_BPS", 800);
+    const value = readNonNegativeInt("DEFAULT_INTEREST_RATE_BPS", 800);
+    if (value > 10_000) invalid("DEFAULT_INTEREST_RATE_BPS", `expected at most 10000, got "${value}"`);
+    return value;
   },
   defaultTermDays(): number {
-    return readInt("DEFAULT_TERM_DAYS", 90);
+    const value = readInt("DEFAULT_TERM_DAYS", 90);
+    if (value > 3650) invalid("DEFAULT_TERM_DAYS", `expected at most 3650, got "${value}"`);
+    return value;
+  },
+  /** Operator-configured schedule kind for new loans (never borrower-chosen). */
+  defaultScheduleKind(): "BULLET" | "INSTALLMENT" {
+    const raw = process.env.DEFAULT_SCHEDULE_KIND;
+    if (raw === undefined || raw === "") return "BULLET";
+    if (raw !== "BULLET" && raw !== "INSTALLMENT") invalid("DEFAULT_SCHEDULE_KIND", `expected "BULLET" or "INSTALLMENT", got "${raw}"`);
+    return raw;
   },
   liquidationHealthBps(): number {
     return readInt("LIQUIDATION_HEALTH_BPS", 11000);

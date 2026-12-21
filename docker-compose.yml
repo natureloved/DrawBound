@@ -1,3 +1,7 @@
+# Secrets have NO defaults: compose refuses to start until SESSION_SECRET,
+# ADMIN_TOKEN, HAT_ORACLE_AUTH_TOKEN and ORACLE_PRIVATE_KEY are supplied via
+# the shell or a local (uncommitted) .env file. Generate each independently
+# with: openssl rand -hex 32
 services:
   oracle:
     build: .
@@ -6,8 +10,8 @@ services:
       NODE_ENV: production
       HAT_ORACLE_HOST: "0.0.0.0"
       HAT_ORACLE_PORT: "3109"
-      HAT_ORACLE_AUTH_TOKEN: ${HAT_ORACLE_AUTH_TOKEN:-replace-with-openssl-rand-hex-32-token}
-      ORACLE_PRIVATE_KEY: ${ORACLE_PRIVATE_KEY:-}
+      HAT_ORACLE_AUTH_TOKEN: ${HAT_ORACLE_AUTH_TOKEN:?set HAT_ORACLE_AUTH_TOKEN in the shell or a local .env file (openssl rand -hex 32)}
+      ORACLE_PRIVATE_KEY: ${ORACLE_PRIVATE_KEY:?set ORACLE_PRIVATE_KEY in the shell or a local .env file (openssl rand -hex 32)}
       TACHI_NETWORK: signet
     expose:
       - "3109"
@@ -16,7 +20,7 @@ services:
   app:
     build: .
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - drawbound-data:/app/.data
     environment:
@@ -28,10 +32,10 @@ services:
       PROOF_MODE: fixture
       TACHI_NETWORK: signet
       HAT_ORACLE_URL: http://oracle:3109
-      HAT_ORACLE_AUTH_TOKEN: ${HAT_ORACLE_AUTH_TOKEN:-replace-with-openssl-rand-hex-32-token}
+      HAT_ORACLE_AUTH_TOKEN: ${HAT_ORACLE_AUTH_TOKEN:?set HAT_ORACLE_AUTH_TOKEN in the shell or a local .env file (openssl rand -hex 32)}
       PROOF_RELAY_PUBLIC_KEYS: ${PROOF_RELAY_PUBLIC_KEYS:-}
-      SESSION_SECRET: ${SESSION_SECRET:-replace-with-openssl-rand-hex-32-secret}
-      ADMIN_TOKEN: ${ADMIN_TOKEN:-replace-with-openssl-rand-hex-32-admin}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in the shell or a local .env file (openssl rand -hex 32)}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in the shell or a local .env file (openssl rand -hex 32)}
     depends_on:
       - oracle
     restart: unless-stopped

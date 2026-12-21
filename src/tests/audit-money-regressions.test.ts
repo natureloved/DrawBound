@@ -534,6 +534,9 @@ describe("pending draw reconciliation at the route", () => {
     "CREDIT_UNIT_SATS",
     "LIVE_CONFIRM_TIMEOUT_MS",
     "LIVE_POLL_INTERVAL_MS",
+    "DEFAULT_INTEREST_RATE_BPS",
+    "DEFAULT_TERM_DAYS",
+    "DEFAULT_SCHEDULE_KIND",
   ] as const;
 
   beforeEach(async () => {
@@ -624,6 +627,24 @@ describe("pending draw reconciliation at the route", () => {
     expect(replay.decision).toBe("ALLOW");
     expect(replay.position.debtUnits).toBe(100);
     expect(daemon.broadcasts).toBe(1);
+  });
+
+  it("reconciled first draw keeps the server terms journaled at broadcast, not later env config", async () => {
+    process.env.DEFAULT_INTEREST_RATE_BPS = "1234";
+    process.env.DEFAULT_TERM_DAYS = "45";
+    const { body, token } = await connectAndPendingDraw();
+    // Operator config changes while the broadcast outcome is ambiguous.
+    process.env.DEFAULT_INTEREST_RATE_BPS = "800";
+    process.env.DEFAULT_TERM_DAYS = "90";
+    daemon.commitStates = [{ state: "committed", blockhash: "block-9", epoch: 9 }];
+    const retry = await (await drawPost(jsonRequest("/api/draw", body, token))).json();
+    expect(retry.decision).toBe("ALLOW");
+    expect(retry.reconciled).toBe(true);
+    expect(retry.position.loanTerms).toMatchObject({
+      preset: "server",
+      interestRateBps: 1234,
+      termDays: 45,
+    });
   });
 
   it("retry after definitive failure clears the journal and executes fresh", async () => {

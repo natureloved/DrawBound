@@ -41,6 +41,34 @@ export const MAX_DEMO_POSITIONS = 1_000;
 export const MAX_PROCESSED_DRAWS = 10_000;
 export const MAX_PROOFS = 1_000;
 export const MAX_SEEN_TXS = 10_000;
+/**
+ * Receipts are pruned oldest-DENY-first beyond this cap. ALLOW receipts and
+ * pending/reconcile receipts are never pruned: they are the audit trail for
+ * money movement and unresolved broadcasts. DENY receipts are written on
+ * every refused attempt, so without pruning a spammer grows the store
+ * without bound.
+ */
+export const MAX_RECEIPTS = 20_000;
+/**
+ * Write-ahead journals are unresolved-broadcast evidence and are never
+ * pruned; instead new journal preparation fails closed at the cap, before
+ * broadcast, until an operator resolves entries via /api/admin/pending.
+ */
+export const MAX_JOURNAL_ENTRIES = 10_000;
+
+export class PositionCapacityError extends Error {
+  constructor() {
+    super(`Position capacity reached (${MAX_POSITIONS}); refusing to create another position`);
+    this.name = "PositionCapacityError";
+  }
+}
+
+/** Pending/reconcile receipts are operator evidence; pruning never touches them. */
+export function isPendingOrReconcileReceipt(receipt: DecisionReceipt): boolean {
+  return Boolean(
+    receipt.transitionRef?.includes(":pending:") || receipt.transitionRef?.includes(":reconcile:"),
+  );
+}
 
 export function normalizePage(page?: PageOptions): { limit: number; offset: number } {
   const limit = Number.isInteger(page?.limit) ? Math.min(Math.max(page!.limit!, 1), MAX_PAGE_LIMIT) : DEFAULT_PAGE_LIMIT;
@@ -95,7 +123,13 @@ export interface StorageBackend {
   prepareJournal(entry: TransitionJournalEntry): Promise<TransitionJournalEntry | null>;
   updateJournal(entry: TransitionJournalEntry): Promise<void>;
   deleteJournal(id: string): Promise<void>;
-  listJournals(): Promise<TransitionJournalEntry[]>;
+  listJournals(page?: PageOptions): Promise<TransitionJournalEntry[]>;
+  countJournals(): Promise<number>;
+  /** Receipts carrying a pending/reconcile transition ref, newest first, paged in storage. */
+  getPendingReceipts(page?: PageOptions): Promise<DecisionReceipt[]>;
+  countPendingReceipts(): Promise<number>;
+  listFrozenPositions(page?: PageOptions): Promise<CreditPosition[]>;
+  countFrozenPositions(): Promise<number>;
   /** Prune demo positions beyond the cap; returns the deleted position ids. */
   pruneDemoPositions(keep?: number): Promise<string[]>;
   reset(): Promise<void>;
@@ -196,6 +230,19 @@ function pruneRecord<T>(
     .filter((key) => key !== protectKey)
     .sort((a, b) => timestampOf(record[a]).localeCompare(timestampOf(record[b])));
   for (const key of ordered.slice(0, keys.length - cap)) delete record[key];
+}
+
+/** Prune oldest DENY receipts beyond the cap, preserving ALLOW and pending/reconcile. */
+export function pruneReceipts(state: DatabaseState, protectId?: string, cap: number = MAX_RECEIPTS): void {
+  let excess = state.receipts.length - cap;
+  if (excess <= 0) return;
+  state.receipts = state.receipts.filter((receipt) => {
+    if (excess <= 0) return true;
+    if (receipt.id === protectId) return true;
+    if (receipt.result !== "DENY" || isPendingOrReconcileReceipt(receipt)) return true;
+    excess -= 1;
+    return false;
+  });
 }
 
 export class StorageRepository implements StorageBackend {
@@ -355,6 +402,9 @@ export class StorageRepository implements StorageBackend {
   async savePosition(position: CreditPosition): Promise<CreditPosition> {
     const canonical = { ...position, vaultRef: canonicalVaultRef(position.vaultRef) };
     return this.mutate((state) => {
+      if (!state.positions[canonical.id] && Object.keys(state.positions).length >= MAX_POSITIONS) {
+        throw new PositionCapacityError();
+      }
       state.positions[canonical.id] = structuredClone(canonical);
       return { value: structuredClone(canonical), changed: true };
     });
@@ -425,6 +475,7 @@ export class StorageRepository implements StorageBackend {
   async addReceipt(receipt: DecisionReceipt): Promise<void> {
     await this.mutate((state) => {
       state.receipts.push(structuredClone(receipt));
+      pruneReceipts(state, receipt.id);
       return { value: undefined, changed: true };
     });
   }
@@ -433,6 +484,7 @@ export class StorageRepository implements StorageBackend {
     await this.mutate((state) => {
       state.positions[position.id] = structuredClone(position);
       state.receipts.push(structuredClone(receipt));
+      pruneReceipts(state, receipt.id);
       if (journalId) delete state.journal![journalId];
       return { value: undefined, changed: true };
     });
@@ -512,6 +564,11 @@ export class StorageRepository implements StorageBackend {
       state.journal = state.journal ?? {};
       const existing = state.journal[entry.id];
       if (existing) return { value: structuredClone(existing), changed: false };
+      if (Object.keys(state.journal).length >= MAX_JOURNAL_ENTRIES) {
+        throw new Error(
+          `Transition journal capacity reached (${MAX_JOURNAL_ENTRIES}); refusing to journal a new broadcast until an operator resolves pending entries`,
+        );
+      }
       state.journal[entry.id] = structuredClone(entry);
       return { value: null, changed: true };
     });
@@ -533,9 +590,45 @@ export class StorageRepository implements StorageBackend {
     });
   }
 
-  async listJournals(): Promise<TransitionJournalEntry[]> {
+  async listJournals(page?: PageOptions): Promise<TransitionJournalEntry[]> {
     await this.ensureLoaded();
-    return structuredClone(Object.values(this.memoryState.journal ?? {}));
+    const all = Object.values(this.memoryState.journal ?? {}).sort((a, b) => a.id.localeCompare(b.id));
+    if (!page) return structuredClone(all);
+    const { limit, offset } = normalizePage(page);
+    return structuredClone(all.slice(offset, offset + limit));
+  }
+
+  async countJournals(): Promise<number> {
+    await this.ensureLoaded();
+    return Object.keys(this.memoryState.journal ?? {}).length;
+  }
+
+  async getPendingReceipts(page?: PageOptions): Promise<DecisionReceipt[]> {
+    await this.ensureLoaded();
+    const pending = this.memoryState.receipts.filter(isPendingOrReconcileReceipt).reverse();
+    if (!page) return structuredClone(pending);
+    const { limit, offset } = normalizePage(page);
+    return structuredClone(pending.slice(offset, offset + limit));
+  }
+
+  async countPendingReceipts(): Promise<number> {
+    await this.ensureLoaded();
+    return this.memoryState.receipts.filter(isPendingOrReconcileReceipt).length;
+  }
+
+  async listFrozenPositions(page?: PageOptions): Promise<CreditPosition[]> {
+    await this.ensureLoaded();
+    const frozen = Object.values(this.memoryState.positions)
+      .filter((position) => position.state === "FROZEN")
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (!page) return structuredClone(frozen);
+    const { limit, offset } = normalizePage(page);
+    return structuredClone(frozen.slice(offset, offset + limit));
+  }
+
+  async countFrozenPositions(): Promise<number> {
+    await this.ensureLoaded();
+    return Object.values(this.memoryState.positions).filter((position) => position.state === "FROZEN").length;
   }
 
   async pruneDemoPositions(keep = MAX_DEMO_POSITIONS): Promise<string[]> {

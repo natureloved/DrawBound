@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isLiveMode } from "@/lib/tachi";
 import { configReadiness } from "@/lib/tachi/readiness";
 import { env } from "@/lib/config/env";
-import { countPositions, listTransitionJournals } from "@/lib/store";
+import { countPositions, countTransitionJournals } from "@/lib/store";
 import { sessionCount } from "@/lib/auth/sessions";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function GET() {
   let pendingJournals: number;
   try {
     positionCount = await countPositions();
-    pendingJournals = (await listTransitionJournals()).length;
+    pendingJournals = await countTransitionJournals();
   } catch (error) {
     // A corrupt or unwritable store is a failed readiness check, surfaced
     // explicitly instead of a healthy-looking response over lost state.

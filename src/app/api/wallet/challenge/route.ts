@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { issueOwnershipChallenge } from "@/lib/auth/ownership";
 import { issuePossessionChallenge } from "@/lib/auth/possession";
-import { badRequest, guardRateLimit, readJsonBody } from "@/app/api/_lib/http";
+import { badRequest, guardRateLimit, readJsonBody, withStorageErrorHandling } from "@/app/api/_lib/http";
 import { canonicalVaultRef, isMixedCaseBech32 } from "@/lib/wallet/address";
 import { isHex } from "@/lib/wallet/canonical";
 
@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
  * The vault ref is canonicalized before either challenge is bound to it, so
  * an uppercase bech32 spelling cannot split the binding.
  */
-export async function POST(request: Request) {
+async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
@@ -44,3 +44,5 @@ export async function POST(request: Request) {
     { headers: { "cache-control": "no-store" } },
   );
 }
+
+export const POST = withStorageErrorHandling(postHandler);

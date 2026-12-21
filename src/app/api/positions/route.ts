@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { connectVault, countPositions, getPosition, listPositions, positionIdForVault, savePosition, withPositionLock } from "@/lib/store";
+import { connectVault, countPositions, getPosition, listPositions, positionIdForVault, savePosition, withPositionLock, PositionCapacityError } from "@/lib/store";
 import { assertWritePolicy } from "@/lib/security/policy";
 import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
 import { readTachiSnapshot } from "@/lib/tachi/read-only";
-import { resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, badRequest, forbidden, unauthorized, hasAdminToken, parsePageParams, storageUnavailable } from "@/app/api/_lib/http";
+import { resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, badRequest, forbidden, unauthorized, hasAdminToken, parsePageParams, storageUnavailable, requireAdmin } from "@/app/api/_lib/http";
 import { canonicalVaultRef } from "@/lib/wallet/address";
 import { isDemoVault } from "@/lib/demo";
 import { calculateCreditLimit } from "@/lib/domain/covenant";
@@ -118,17 +118,17 @@ async function getHandler(request: Request) {
 
 /**
  * POST /api/positions, open a new (testnet-capped) position via the adapter.
- * Primarily a demo/seed path; the production onboarding route is /api/wallet/connect.
+ * Operator seed path only (admin token; ALLOW_INSECURE_RESET local-demo
+ * opt-in aside): a session holder minting fixture positions at will could
+ * fill the store to capacity. Production onboarding is /api/wallet/connect.
+ * The store additionally enforces MAX_POSITIONS on every new position.
  */
 async function postHandler(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;
 
-  // Creating a position establishes borrowable capacity, so it must come from an
-  // authenticated session (or an operator), not from an anonymous caller.
-  if (!resolveSession(request) && !hasAdminToken(request)) {
-    return unauthorized("A session token or admin token is required to create a position");
-  }
+  const adminError = requireAdmin(request);
+  if (adminError) return adminError;
 
   const body = await readJsonBody(request);
   const collateralSats = Number(body.collateralSats);
@@ -138,7 +138,15 @@ async function postHandler(request: Request) {
     return forbidden(error instanceof Error ? error.message : "Write policy rejected");
   }
 
+  // Owner is folded into the fixture vault ref; bound it so a caller cannot
+  // mint unbounded-length identifiers (or smuggle separators/control chars).
+  if (body.owner !== undefined && typeof body.owner !== "string") {
+    return badRequest("owner must be a string");
+  }
   const owner = typeof body.owner === "string" && body.owner.trim() ? body.owner.trim() : "demo";
+  if (owner.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(owner)) {
+    return badRequest("owner must be 1-64 chars of letters, digits, dot, underscore or hyphen");
+  }
   const created = await getTachiAdapter().createVault({ owner, collateralSats });
   const vaultRef = canonicalVaultRef(created.vaultRef);
   const id = positionIdForVault(vaultRef);
@@ -167,6 +175,9 @@ async function postHandler(request: Request) {
     try {
       await savePosition(position);
     } catch (error) {
+      if (error instanceof PositionCapacityError) {
+        return NextResponse.json({ error: "Position capacity reached", detail: error.message }, { status: 503 });
+      }
       return storageUnavailable(error);
     }
     return NextResponse.json({ position, adapterMode: isLiveMode() ? "live" : "fixture" });

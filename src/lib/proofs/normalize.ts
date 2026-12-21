@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { LoanHealthProof, ProofSource, ProofVerification } from "../domain/types";
+import type { LoanHealthProof, ProofDebtBasis, ProofSource, ProofVerification } from "../domain/types";
 
 function digestEnvelope(envelope: Omit<LoanHealthProof, "digest" | "verification" | "source" | "signature" | "oraclePubkey">): string {
   const canonical = JSON.stringify({
@@ -8,6 +8,10 @@ function digestEnvelope(envelope: Omit<LoanHealthProof, "digest" | "verification
     collateralRef: envelope.collateralRef,
     covenantVersion: envelope.covenantVersion,
     healthBps: envelope.healthBps,
+    // Debt and its basis are inside the signed envelope: stripping or
+    // relabeling them changes the digest and breaks the oracle signature.
+    debtUnits: envelope.debtUnits ?? null,
+    debtBasis: envelope.debtBasis ?? null,
     observedAt: envelope.observedAt,
     expiresAt: envelope.expiresAt,
   });
@@ -15,6 +19,7 @@ function digestEnvelope(envelope: Omit<LoanHealthProof, "digest" | "verification
 }
 
 const SOURCES: ProofSource[] = ["fixture", "derived", "oracle"];
+const DEBT_BASES: ProofDebtBasis[] = ["position-record", "caller-asserted"];
 const VERIFICATIONS: ProofVerification[] = ["VERIFIED", "INVALID", "UNVERIFIED"];
 
 function optionalString(value: unknown): string | undefined {
@@ -30,6 +35,12 @@ export function normalizeProof(raw: unknown): LoanHealthProof {
     collateralRef: String(value.collateralRef ?? ""),
     covenantVersion: String(value.covenantVersion ?? ""),
     healthBps: Number(value.healthBps),
+    ...(Number.isInteger(value.debtUnits) && (value.debtUnits as number) >= 0
+      ? { debtUnits: value.debtUnits as number }
+      : {}),
+    ...(DEBT_BASES.includes(value.debtBasis as ProofDebtBasis)
+      ? { debtBasis: value.debtBasis as ProofDebtBasis }
+      : {}),
     observedAt: String(value.observedAt ?? ""),
     expiresAt: String(value.expiresAt ?? ""),
   };

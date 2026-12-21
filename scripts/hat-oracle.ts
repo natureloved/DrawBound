@@ -31,6 +31,11 @@
  *         { vaultRef, positionId, debtUnits?, network? }
  *         -> signed LoanHealthProof (verification VERIFIED, source oracle)
  *         collateralSats in the body is refused: collateral is read, not told.
+ *         debtUnits is caller-asserted (debt is DrawBound server state the
+ *         oracle cannot independently verify); the signed proof labels it
+ *         debtBasis "caller-asserted" and binds it into the digest, and the
+ *         app rejects proofs whose asserted debt differs from the position
+ *         debt it asked about.
  */
 import { createServer } from "node:http";
 import {

@@ -82,9 +82,74 @@ export function storageUnavailable(error: unknown): NextResponse {
   );
 }
 
+/** Hard cap on request bodies; the largest legitimate body is a txHex. */
+export const MAX_BODY_BYTES = 256 * 1024;
+/** Serialized-transaction hex cap, matching the live adapter plausibility bound. */
+export const MAX_TX_HEX_CHARS = 65_536;
+
+export class BodyTooLargeError extends Error {
+  constructor() {
+    super(`Request body exceeds ${MAX_BODY_BYTES} bytes`);
+    this.name = "BodyTooLargeError";
+  }
+}
+
+/**
+ * Read a JSON object body under a hard byte cap. The stream is counted as it
+ * arrives and aborted past the cap, so an oversized body is refused (413 via
+ * withStorageErrorHandling) instead of being buffered and parsed pre-auth.
+ * Malformed JSON still reads as {} and each route validates its own fields.
+ */
 export async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
-  const body = await request.json().catch(() => ({}));
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) throw new BodyTooLargeError();
+  let text = "";
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new BodyTooLargeError();
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  } else {
+    text = await request.text().catch(() => "");
+    if (text.length > MAX_BODY_BYTES) throw new BodyTooLargeError();
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(text || "{}");
+  } catch {
+    body = {};
+  }
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+/**
+ * Validate a presented txHex field before auth or any state work: bounded
+ * length, hex charset (0x prefix and copy/paste whitespace tolerated, as the
+ * live adapter normalizes), even length. Absent/empty is allowed here; live
+ * routes separately require a real txHex. Returns a 400 response or null.
+ */
+export function validateTxHexField(body: Record<string, unknown>): NextResponse | null {
+  const raw = body.txHex;
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string") return badRequest("txHex must be a hex string");
+  const normalized = raw.trim().replace(/^0x/i, "").replace(/\s+/g, "");
+  if (normalized.length > MAX_TX_HEX_CHARS) {
+    return badRequest(`txHex exceeds ${MAX_TX_HEX_CHARS} hex characters`);
+  }
+  if (normalized.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(normalized)) {
+    return badRequest("txHex must be even-length hex");
+  }
+  return null;
 }
 
 /** Resolve the session for a request, or null (routes turn that into 401). */
@@ -159,6 +224,12 @@ export function withStorageErrorHandling(
     try {
       return await handler(request);
     } catch (error) {
+      if (error instanceof BodyTooLargeError) {
+        return NextResponse.json(
+          { error: "Payload too large", detail: error.message },
+          { status: 413, headers: { "cache-control": "no-store" } },
+        );
+      }
       const message = error instanceof Error ? error.message : "";
       if (/corrupt|storage|sqlite|database|EACCES|ENOSPC|EROFS|ENOTDIR|EEXIST/i.test(message)) {
         return storageUnavailable(error);

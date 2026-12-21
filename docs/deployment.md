@@ -35,8 +35,9 @@ Every variable is validated at boot (`src/lib/config/env.ts`); a malformed value
 | `PROOF_RELAY_PUBLIC_KEYS` | — | x-only hex, comma-separated; non-empty = STRICT signed-proof mode (enforced on connect refresh AND every draw) |
 | `REQUIRE_OWNERSHIP_PROOF` | `false` | refuse connecting P2TR vaults without a BIP-322 ownership proof bound to the vault (env binding, pinned record, or daemon record via `ownershipPublicKey`) |
 | `MIN_HEALTH_BPS` | `12500` | covenant minimum (125%) |
-| `DEFAULT_INTEREST_RATE_BPS` | `800` | default fixed APR when a draw does not pick a preset |
-| `DEFAULT_TERM_DAYS` | `90` | default maturity horizon |
+| `DEFAULT_INTEREST_RATE_BPS` | `800` | operator-set fixed APR for every new loan; borrower-supplied rate/term/schedule/preset fields are ignored |
+| `DEFAULT_TERM_DAYS` | `90` | operator-set maturity horizon for new loans |
+| `DEFAULT_SCHEDULE_KIND` | `BULLET` | operator-set repayment schedule for new loans (`BULLET` or `INSTALLMENT`) |
 | `LIQUIDATION_HEALTH_BPS` | `11000` | default/liquidation health trigger |
 | `LIQUIDATION_PENALTY_BPS` | `500` | default penalty on outstanding principal |
 | `TAURUS_CSV_BLOCKS` | `1008` | displayed TAURUS unilateral-exit CSV window |
@@ -69,11 +70,17 @@ The image uses the Next.js standalone output and runs as a non-root user. `DATA_
 
 Use Compose so SQLite sits on a volume and the oracle is reachable on the private network:
 
+Compose secrets have no defaults and compose refuses to start without them. Generate each independently and supply them via the shell or a local uncommitted `.env` file (never commit real values):
+
 ```bash
+export SESSION_SECRET=$(openssl rand -hex 32)
+export ADMIN_TOKEN=$(openssl rand -hex 32)
+export HAT_ORACLE_AUTH_TOKEN=$(openssl rand -hex 32)
+export ORACLE_PRIVATE_KEY=$(openssl rand -hex 32)
 docker compose up --build
 ```
 
-`docker-compose.yml` mounts `drawbound-data` at `/app/.data`, starts the oracle with `HAT_ORACLE_HOST=0.0.0.0`, and points the app at `http://oracle:3109`. Fixture mode remains the default; arm live mode only after a funded vault, lender key, and oracle pubkey are set. See `.env.example` and the going-live checklist below.
+`docker-compose.yml` mounts `drawbound-data` at `/app/.data`, starts the oracle with `HAT_ORACLE_HOST=0.0.0.0`, and points the app at `http://oracle:3109`, and publishes the app on `127.0.0.1:3000` only (put a TLS reverse proxy in front for anything wider). Fixture mode remains the default; arm live mode only after a funded vault, lender key, and oracle pubkey are set. See `.env.example` and the going-live checklist below.
 
 ## CI
 

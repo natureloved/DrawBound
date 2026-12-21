@@ -274,11 +274,15 @@ describe("live mode against a stubbed signet daemon", () => {
       nonce: 0,
     });
     const demoTx = `dbdemo01${"ab".repeat(80)}`;
-    const result = await (
-      await drawPost(jsonRequest("/api/draw", { amount: 100, nonce: 0, signature, txHex: demoTx }, data.sessionToken))
-    ).json();
-    expect(result.decision).toBe("DENY");
-    expect(result.reason).toMatch(/Synthetic demo transition rejected/);
+    const response = await drawPost(
+      jsonRequest("/api/draw", { amount: 100, nonce: 0, signature, txHex: demoTx }, data.sessionToken),
+    );
+    // The synthetic payload is not hex, so the pre-auth txHex charset guard
+    // refuses it with 400 before any gate or broadcast work (the adapter
+    // synthetic check remains as the second line for hex-shaped payloads).
+    expect(response.status).toBe(400);
+    const result = await response.json();
+    expect(result.detail).toMatch(/txHex must be even-length hex/);
     expect(daemon.calls.some((call) => call.startsWith("broadcast:"))).toBe(false);
   });
 

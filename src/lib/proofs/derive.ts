@@ -1,10 +1,10 @@
 import type { CreditPosition, LoanHealthProof } from "../domain/types";
 import { normalizeProof } from "./normalize";
-import { collateralSatsPerUnit } from "../domain/covenant";
+import { collateralSatsPerUnit, MAX_HEALTH_BPS } from "../domain/covenant";
 import { env } from "../config/env";
 
-/** Ceiling for the reported health factor (650% = "very over-collateralized, no draw pressure"). */
-export const MAX_HEALTH_BPS = 65000;
+/** Ceiling for the reported health factor; see covenant.ts (a capped value is a lower bound). */
+export { MAX_HEALTH_BPS };
 
 /**
  * Derives a HAT/RIP-shaped loan-health attestation from the position's own known
@@ -27,6 +27,7 @@ export function deriveHealthProof(
     now?: Date;
     verification?: LoanHealthProof["verification"];
     source?: LoanHealthProof["source"];
+    debtBasis?: LoanHealthProof["debtBasis"];
   } = {},
 ): LoanHealthProof {
   const network = opts.network ?? env.network();
@@ -52,6 +53,8 @@ export function deriveHealthProof(
     collateralRef: position.vaultRef,
     covenantVersion: "drawbound-v1",
     healthBps,
+    debtUnits: obligationUnits,
+    debtBasis: opts.debtBasis ?? "position-record",
     observedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + Math.min(maxAgeMs, 300_000) - 60_000).toISOString(),
     verification: opts.verification ?? "VERIFIED",

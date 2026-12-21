@@ -250,12 +250,14 @@ async function postHandler(request: Request) {
   }
 
 
-  // Restoring an existing position that already has outstanding debt grants
-  // control over its credit line and receipts, so it must be proven, not
-  // assumed. In live mode (or non-demo positions with active debt), reconnecting
-  // requires a valid BIP-322 ownership proof or an admin token.
-  // Demo vaults and debt-free positions are always reconnectable so judges,
-  // reviewers, and rehearsal visitors are never locked out.
+  // Restoring ANY existing non-demo position grants control over its credit
+  // line and receipts, so it must be proven, not assumed, debt or no debt:
+  // a stranger who merely knows a vaultRef used to get a session on its
+  // debt-free position, draw, and overwrite the restore pin, locking the
+  // owner out. Reconnecting requires the pinned restore session key, a
+  // bound BIP-322 ownership proof, or an admin token. Demo vaults stay
+  // per-visitor reconnectable so judges and rehearsal visitors are never
+  // locked out; a first connect to a new vault pins the restore key.
   // A BIP-322 signature alone proves control of SOME key, not of THIS vault.
   // Ownership counts only when the address is bound to the vault by the
   // operator env binding, the pinned position record, or (live mode) the
@@ -308,14 +310,13 @@ async function postHandler(request: Request) {
       const restoreKeyMatches = !demo && matchesRestoreKeyHash(current?.restoreKeyHash, sessionPublicKey);
       const requiresOwnershipToRestore =
         current &&
-        current.debtUnits > 0 &&
         !demo &&
         !ownershipBound &&
         !restoreKeyMatches &&
         !hasAdminToken(request);
       if (requiresOwnershipToRestore) {
         return forbidden(
-          "This vault already has an active position with debt on record; connecting to it requires the pinned restore session key, a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record), or an admin token",
+          "This vault already has a position on record; connecting to it requires the pinned restore session key, a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record), or an admin token",
         );
       }
       const position = await connectVault(vaultRef, lockedSats ?? 0, liveProof, {

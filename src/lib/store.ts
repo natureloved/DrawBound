@@ -12,7 +12,9 @@ import type {
 import { calculateCreditLimit } from "./domain/covenant";
 import { normalizeCreditPosition } from "./domain/credit";
 import { fixtureProof } from "./proofs/fixtures";
-import { db, seedDemoPosition, MAX_POSITIONS, type PageOptions } from "./db/storage";
+import { db, seedDemoPosition, MAX_POSITIONS, PositionCapacityError, type PageOptions } from "./db/storage";
+
+export { PositionCapacityError };
 import { env } from "./config/env";
 import { canonicalVaultRef } from "./wallet/address";
 import { isDemoVault } from "./demo";
@@ -321,13 +323,6 @@ export class PositionNotFoundError extends Error {
   }
 }
 
-export class PositionCapacityError extends Error {
-  constructor() {
-    super(`Position capacity reached (${MAX_POSITIONS}); refusing to create another position`);
-    this.name = "PositionCapacityError";
-  }
-}
-
 export async function requirePosition(positionId: string): Promise<CreditPosition> {
   const pos = await getPosition(positionId);
   if (!pos) throw new PositionNotFoundError(positionId);
@@ -631,9 +626,39 @@ export async function deleteTransitionJournal(id: string): Promise<void> {
   });
 }
 
-export async function listTransitionJournals(): Promise<TransitionJournalEntry[]> {
+export async function listTransitionJournals(page?: PageOptions): Promise<TransitionJournalEntry[]> {
   await ensureLoaded();
-  return db.listJournals();
+  return db.listJournals(page);
+}
+
+export async function countTransitionJournals(): Promise<number> {
+  await ensureLoaded();
+  return db.countJournals();
+}
+
+export async function getPendingReceipts(page?: PageOptions): Promise<DecisionReceipt[]> {
+  await ensureLoaded();
+  return db.getPendingReceipts(page);
+}
+
+export async function countPendingReceipts(): Promise<number> {
+  await ensureLoaded();
+  return db.countPendingReceipts();
+}
+
+export async function listFrozenPositions(page?: PageOptions): Promise<CreditPosition[]> {
+  await ensureLoaded();
+  return db.listFrozenPositions(page);
+}
+
+export async function countFrozenPositions(): Promise<number> {
+  await ensureLoaded();
+  return db.countFrozenPositions();
+}
+
+export async function getTransitionJournal(id: string): Promise<TransitionJournalEntry | null> {
+  const journals = await listTransitionJournals();
+  return journals.find((entry) => entry.id === id) ?? null;
 }
 
 /** Unresolved journal entries blocking new live transitions on a position. */

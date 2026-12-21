@@ -1,7 +1,7 @@
 import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
 import { isTachiLiveError } from "@/lib/tachi/errors";
 import type { TachiTransitionReceipt, TransitionReconciliation } from "@/lib/tachi/adapter";
-import type { DecisionReceipt } from "@/lib/domain/types";
+import type { DecisionReceipt, LoanTerms } from "@/lib/domain/types";
 import { createHash } from "node:crypto";
 import {
   blockingJournals,
@@ -89,11 +89,13 @@ export async function submitLiveTransition(input: {
   /** Idempotency fingerprint of the signed request; keys the journal. */
   fingerprint: string;
   proofDigest?: string;
+  /** Server loan terms locked for a DRAW; journaled for reconciliation. */
+  loanTerms?: LoanTerms;
   txHex?: string;
   vaultRef: string;
   requireTxHexInLiveMode?: boolean;
 }): Promise<TransitionOutcome> {
-  const { requireTxHexInLiveMode, fingerprint, nonce, ...transitionInput } = input;
+  const { requireTxHexInLiveMode, fingerprint, nonce, loanTerms, ...transitionInput } = input;
   transitionInput.vaultRef = canonicalVaultRef(transitionInput.vaultRef);
 
   if (!isLiveMode()) {
@@ -165,6 +167,7 @@ export async function submitLiveTransition(input: {
     action: transitionInput.action,
     amount: transitionInput.amount,
     nonce,
+    ...(loanTerms ? { loanTerms } : {}),
     ...(txFp ? { txFingerprint: txFp } : {}),
     status: "PREPARED",
     createdAt: now,

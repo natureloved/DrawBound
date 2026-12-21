@@ -29,6 +29,14 @@ export interface CovenantDecision {
  */
 export const DEFAULT_COLLATERAL_SATS_PER_UNIT = 10;
 
+/**
+ * Ceiling for a reported health ratio (65000 bps = 650%). Derived proofs,
+ * the reference oracle, and the oracle client all cap health here, so a
+ * proof AT this value is a lower bound ("at least 650%"), not an exact
+ * ratio. Single source of truth: derive.ts and oracle-client.ts import it.
+ */
+export const MAX_HEALTH_BPS = 65000;
+
 /** Live sats-per-credit-unit ratio shared by the credit-limit calculator and the health verifier. */
 export function collateralSatsPerUnit(): number {
   return env.creditUnitSats();
@@ -172,7 +180,10 @@ export function evaluateDraw({
     return deny("Covenant health floor is not configured");
   }
   if (requestedAmount > maxDrawUnits(position)) {
-    return deny(
+    // Asking for more than capacity is not an unhealthy position: the
+    // current debt already cleared the floor above. Preserve state so a
+    // too-large request cannot freeze (and thereby brick) a healthy loan.
+    return denyPreservingState(
       `Requested amount exceeds maximum draw of ${maxDrawUnits(position)} units at the ` +
         `${position.minHealthBps} bps health floor (post-draw health would be ` +
         `${postDrawHealthBps(position, requestedAmount)} bps)`,
@@ -181,10 +192,17 @@ export function evaluateDraw({
   // The proof may value collateral differently from the recorded sats
   // (external oracle). When debt is already outstanding its health ratio
   // scales deterministically with debt, so require the proof-implied
-  // post-draw health to clear the floor too. At zero debt the proof ratio
-  // is capped and carries no collateral information; the position-based
-  // cap above is the binding check there.
-  if (outstanding > 0) {
+  // post-draw health to clear the floor too. Two cases carry no exact
+  // ratio to scale, and the position-based cap above is the binding check
+  // there instead:
+  //  - zero debt (health is reported at the cap by construction), and
+  //  - a capped proof (healthBps == MAX_HEALTH_BPS): the true ratio is
+  //    >= 650% and unknown above that, so scaling the cap understates
+  //    post-draw health and would deny draws far inside real capacity
+  //    (e.g. 10 units outstanding against 50000 sats: true health is
+  //    5000000 bps, but scaling the 65000 cap blocks any draw over ~42
+  //    units despite a 3990-unit position-based capacity).
+  if (outstanding > 0 && proof.healthBps < MAX_HEALTH_BPS) {
     // Integer comparison with +1 bp tolerance: attested health is floored,
     // so a draw landing exactly on the floor (16666 bps at 300 units debt,
     // 12500 after drawing 100) must not fail on rounding alone.
@@ -192,7 +210,9 @@ export function evaluateDraw({
     const floorNumerator =
       BigInt(position.minHealthBps) * BigInt(outstanding + requestedAmount);
     if (scaledNumerator <= floorNumerator) {
-      return deny("Post-draw loan health is below covenant threshold");
+      // Current health cleared the floor; only the requested size breaches
+      // it under the oracle valuation. Preserve state (see max-draw denial).
+      return denyPreservingState("Post-draw loan health is below covenant threshold");
     }
   }
 

@@ -66,12 +66,28 @@ export type ProofVerification = "VERIFIED" | "INVALID" | "UNVERIFIED";
 /** Where a loan-health proof came from; surfaced in receipts and API responses. */
 export type ProofSource = "fixture" | "derived" | "oracle";
 
+/** Where the debt figure inside a health proof came from. */
+export type ProofDebtBasis =
+  /** Debt read from this server position record (derived proofs). */
+  | "position-record"
+  /**
+   * Debt asserted by the authenticated caller of the oracle. The oracle
+   * verifies collateral on chain but cannot independently verify debt,
+   * which is DrawBound server state; the app therefore only accepts an
+   * oracle proof whose asserted debt equals the debt it asked about.
+   */
+  | "caller-asserted";
+
 export interface LoanHealthProof {
   positionId: string;
   network: string;
   collateralRef: string;
   covenantVersion: string;
   healthBps: number;
+  /** Debt units the health ratio was computed against; bound into the digest. */
+  debtUnits?: number;
+  /** Provenance of debtUnits; bound into the digest so it cannot be relabeled. */
+  debtBasis?: ProofDebtBasis;
   observedAt: string;
   expiresAt: string;
   digest: string;
@@ -109,6 +125,15 @@ export interface CreditPosition {
   creditUnit?: "dbSTRC";
   loanTerms?: LoanTerms;
   lastAccrualAt?: string;
+  /**
+   * Fractional-interest remainder carried across accrual snapshots, as the
+   * numerator remainder of (principal * rateBps * elapsedMs) modulo
+   * (10000 * YEAR_MS). One whole interest unit is that denominator, so this
+   * is always < 3.16e14 and exact in a JS number. Persisting it means
+   * flooring pending interest and advancing lastAccrualAt loses nothing:
+   * repeated reads/polls cannot erase sub-unit interest. Cleared on payoff.
+   */
+  accrualRemainderNumerator?: number;
   recourse?: LenderRecourse;
   creditLimitUnits: number;
   minHealthBps: number;
@@ -218,6 +243,13 @@ export interface TransitionJournalEntry {
   action: Action;
   amount: number;
   nonce: number;
+  /**
+   * Server loan terms locked for this draw, journaled before broadcast so a
+   * reconciled first draw applies the exact terms (rate, term, openedAt)
+   * that were in force when the transition was submitted, even if operator
+   * env config changes before reconciliation.
+   */
+  loanTerms?: LoanTerms;
   /** SHA-256 of the txHex bytes, when a real transaction was submitted. */
   txFingerprint?: string;
   txHash?: string;

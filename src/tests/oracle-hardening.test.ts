@@ -201,7 +201,7 @@ describe("configured oracle failure is a denial, not a downgrade", () => {
           new Response(JSON.stringify(signed), { status: 200, headers: { "content-type": "application/json" } }),
       ),
     );
-    const proof = await fetchLiveLoanHealthProof(request);
+    const proof = await fetchLiveLoanHealthProof({ ...request, debtUnits: 100 });
     expect(proof.source).toBe("oracle");
     expect(proof.signature).toBe(signed.signature);
     expect(proof.healthBps).toBe(50000);
