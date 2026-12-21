@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * ProofSlider — the draw control, shared by the landing proof gate and the
+ * ProofSlider: the draw control, shared by the landing proof gate and the
  * vault terminal.
  *
  * A native range input (keyboard, screen reader, 44px touch target) sits
@@ -28,7 +28,7 @@ export type ProofSliderProps = {
   readout: string;
   /** Health after draw in percent; null hides the gauge needle value. */
   healthPct: number | null;
-  /** Health floor in percent (125); null = unknown (not connected), shown as —. */
+  /** Health floor in percent (125); null = unknown (not connected), shown as -. */
   healthFloorPct?: number | null;
   disabled?: boolean;
   /** Scale labels under the track. */
@@ -116,8 +116,8 @@ export function ProofSlider({
             <circle cx="42" cy="44" r="4" fill="var(--text)" />
           </svg>
           <div className="pslider-gauge-label">
-            <b>{healthPct === null ? "—" : `${Math.round(healthPct)}%`}</b>
-            <span>health · floor {healthFloorPct === null ? "—" : `${healthFloorPct}%`}</span>
+            <b>{healthPct === null ? "-" : `${Math.round(healthPct)}%`}</b>
+            <span>health · floor {healthFloorPct === null ? "-" : `${healthFloorPct}%`}</span>
           </div>
         </div>
       </div>

@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/positions
  *   - With a session token: returns that session's position as `position`.
- *   - With ?vault= or ?id=: returns that position — only when the caller's
+ *   - With ?vault= or ?id=: returns that position, only when the caller's
  *     session owns it (otherwise 403), so position data is not enumerable.
  *   - The full `positions` list requires admin authorization.
  *
@@ -117,7 +117,7 @@ async function getHandler(request: Request) {
 }
 
 /**
- * POST /api/positions — open a new (testnet-capped) position via the adapter.
+ * POST /api/positions, open a new (testnet-capped) position via the adapter.
  * Primarily a demo/seed path; the production onboarding route is /api/wallet/connect.
  */
 async function postHandler(request: Request) {

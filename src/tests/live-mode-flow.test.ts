@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * This is the test that pins the two properties that distinguish "signet
  * integrated" from "signet mentioned":
  *
- *  1. a live position is sized by what the daemon reported — never by the
+ *  1. a live position is sized by what the daemon reported, never by the
  *     fixture-mode 5,000-sat rehearsal default;
  *  2. a transition is only recorded as executed once the daemon has confirmed
  *     it, and an ambiguous broadcast is journaled with its hash so a retry
@@ -247,7 +247,7 @@ describe("live mode against a stubbed signet daemon", () => {
     expect(result.transition).toMatchObject({ txHash: "cafe1234deadbeef0123456789abcdef0123456789abcdef0123456789abcdef", confirmed: true, chainId: "tachi-signet-1" });
     expect(result.receipt.transitionRef).toBe(`satvm:live:draw:cafe1234deadbeef0123456789abcdef0123456789abcdef0123456789abcdef:${result.receipt.proofDigest.slice(0, 12)}`);
     // Tachi integration requirement 2: the live ALLOW receipt carries a
-    // hash the vault page links to the Tachi Explorer — the draw banner
+    // hash the vault page links to the Tachi Explorer, the draw banner
     // and the receipt row render exactly this URL.
     expect(txHashFromTransitionRef(result.receipt.transitionRef)).toBe("cafe1234deadbeef0123456789abcdef0123456789abcdef0123456789abcdef");
     expect(explorerTxUrl(txHashFromTransitionRef(result.receipt.transitionRef)!)).toBe(

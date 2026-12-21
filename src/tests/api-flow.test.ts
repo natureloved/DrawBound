@@ -184,7 +184,7 @@ describe("authenticated API flow (fixture mode)", () => {
     expect(posA.json.position?.id).toBe(signerA.positionId);
     expect(posB.json.position?.id).toBe(signerB.positionId);
 
-    // An ordinary session sees only its own position — never the global list.
+    // An ordinary session sees only its own position, never the global list.
     expect(posA.json.positions).toEqual([]);
     expect(posB.json.positions).toEqual([]);
 
@@ -199,7 +199,7 @@ describe("authenticated API flow (fixture mode)", () => {
 
   // Regression: revocation used to delete only the in-memory map entry, while
   // `getSession` re-admitted any HMAC-valid token on the stateless fallback
-  // path — so a revoked token kept working until it expired.
+  // path, so a revoked token kept working until it expired.
   describe("session revocation", () => {
     it("revokes a session end-to-end: a revoked token stops working", async () => {
       clearSessions();
@@ -233,12 +233,12 @@ describe("authenticated API flow (fixture mode)", () => {
 
       // Drop the in-memory copy WITHOUT revoking: clearSessions() wipes the
       // map (the revocation set is empty here), so the token must still
-      // verify through the stateless fallback — that path exists for
+      // verify through the stateless fallback, that path exists for
       // multi-container serverless deployments and must keep working.
       clearSessions();
       expect(getSession(signer.token)).toBeDefined();
 
-      // Now revoke for real and confirm the HMAC path refuses it too — the
+      // Now revoke for real and confirm the HMAC path refuses it too, the
       // exact hole that let a disconnect be undone.
       revokeSession(signer.token);
       expect(getSession(signer.token)).toBeUndefined();

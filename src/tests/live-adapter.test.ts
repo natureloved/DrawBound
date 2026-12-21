@@ -9,7 +9,7 @@ import { buildDemoTransition, isSyntheticTransition } from "@/lib/wallet/transit
 
 /** Valid signet (tb1p) P2TR address; the live adapter rejects anything else. */
 const VAULT = "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3";
-/** Valid mainnet (bc1p) P2TR address — must never be accepted for signet. */
+/** Valid mainnet (bc1p) P2TR address, must never be accepted for signet. */
 const MAINNET_VAULT = "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297";
 
 /** A plausibly-sized serialized transaction (>= 120 hex chars, even length). */

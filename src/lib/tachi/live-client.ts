@@ -25,7 +25,7 @@ import type { NodeInfoReader } from "./signet";
  * Everything the live adapter needs from a daemon. Read methods are safe to retry.
  *
  * `decodeTransaction`/`getTransaction` are optional in the type because an injected
- * minimal client (a stub, a stripped proxy) may not provide them — and the adapter
+ * minimal client (a stub, a stripped proxy) may not provide them, and the adapter
  * then REFUSES to broadcast rather than broadcasting without a pre-check or a
  * confirmation. The real SDK-backed client built below always provides both.
  */
@@ -47,7 +47,7 @@ export interface LiveChainClientOptions {
   timeoutMs?: number;
 }
 
-/** Build the live client over the official SDK. Server-side only — never import from browser code. */
+/** Build the live client over the official SDK. Server-side only, never import from browser code. */
 export function createLiveChainClient(options: LiveChainClientOptions = {}): LiveChainClient {
   const baseUrl = (options.baseUrl ?? tachiBaseUrl()).replace(/\/+$/, "");
   const sdk =

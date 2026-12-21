@@ -16,7 +16,7 @@ import { canonicalVaultRef } from "@/lib/wallet/address";
  * claims THAT vault. Deriving both the vault address and the ownership address
  * from the same user key (scripts/operator-live.mts `derive`) makes the binding
  * by construction; deriving them independently makes it an attestation.
- * Verify with `Verifier.verifySignature(..., true)` — strict, no loose BIP-137.
+ * Verify with `Verifier.verifySignature(..., true)`, strict, no loose BIP-137.
  */
 
 export const OWNERSHIP_CHALLENGE_TTL_MS = 10 * 60_000;
@@ -92,7 +92,7 @@ export function clearOwnershipChallenges(): void {
 }
 
 /**
- * Verify a BIP-322 simple signature (strict — loose BIP-137 is disabled) of a
+ * Verify a BIP-322 simple signature (strict, loose BIP-137 is disabled) of a
  * challenge message against the claimed ownership address.
  */
 export function verifyOwnershipSignature(input: {
@@ -129,7 +129,7 @@ export function isP2trAddress(value: string, expectedHrp?: "bc" | "tb" | "bcrt")
 
 /**
  * Derive the key-path (single-key-spend) P2TR ownership address for a pubkey.
- * This is the address whose key signs ownership challenges — NOT the vault
+ * This is the address whose key signs ownership challenges, NOT the vault
  * address itself (a Taurus vault P2TR commits to script leaves and cannot
  * produce BIP-322 simple signatures).
  */
@@ -142,7 +142,7 @@ export function deriveOwnershipAddress(
 }
 
 export interface OwnershipPublicKey {
-  /** 33-byte compressed pubkey hex (02/03 prefix) — the daemon user identifier. */
+  /** 33-byte compressed pubkey hex (02/03 prefix), the daemon user identifier. */
   compressedHex: string;
   /** 32-byte x-only pubkey hex. */
   xOnlyHex: string;

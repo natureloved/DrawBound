@@ -8,7 +8,7 @@ import { isHex } from "@/lib/wallet/canonical";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/wallet/challenge — request single-use connect challenges.
+ * POST /api/wallet/challenge, request single-use connect challenges.
  *
  * Body: { vaultRef: string, sessionPublicKey?: string }
  * Returns the BIP-322 ownership challenge { challenge, nonce, expiresAt }

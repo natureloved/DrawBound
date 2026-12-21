@@ -54,7 +54,7 @@ export async function authenticateAction(
 
   // The session is bound to one vault at connect time. A position id is derived
   // from the vault ref, so a session must never be able to act on a position it
-  // was not opened for — re-check the binding instead of trusting the id alone.
+  // was not opened for, re-check the binding instead of trusting the id alone.
   if (canonicalVaultRef(position.vaultRef) !== canonicalVaultRef(session.vaultRef)) {
     return { ok: false, response: forbidden("Session is not bound to this position's vault") };
   }

@@ -6,7 +6,7 @@ import { guardRateLimit, requireAdmin, storageUnavailable } from "@/app/api/_lib
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/reset — destructive demo/admin reset.
+ * POST /api/reset, destructive demo/admin reset.
  *
  * Gate: with ADMIN_TOKEN configured, a matching `x-admin-token` header is
  * required; without one, reset is only available in fixture mode (live

@@ -1,5 +1,5 @@
 /**
- * Tachi Explorer links (Bitcoin Signet) — Requirement 2 of the Tachi
+ * Tachi Explorer links (Bitcoin Signet), Requirement 2 of the Tachi
  * integration requirements (shared 2026-11-13, deadline 16 Nov 2026):
  * every transaction must trigger an in-app notification with a clickable
  * link to the transaction on the Tachi Explorer, verifiable on Signet.

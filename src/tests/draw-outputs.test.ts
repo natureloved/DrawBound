@@ -15,12 +15,12 @@ import {
 /**
  * Ownership rules for draw transfers (x-only-key fix, 2026-11-30): draw and
  * change outputs must be owned by the borrower's x-only key, never by a
- * vault P2TR address — a VTXO paid to a vault address is owned by the
+ * vault P2TR address, a VTXO paid to a vault address is owned by the
  * address's Taproot output key, which nobody holds, so both live draws'
  * outputs (1,000-sat draws, 7,990-sat change) are stranded.
  */
 
-// x-only key of private key 1 (0x01) — a fixed public test vector, no real key.
+// x-only key of private key 1 (0x01), a fixed public test vector, no real key.
 const TEST_X_ONLY = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 // Pinned addresses for TEST_X_ONLY, derived with payments.p2tr({ pubkey }).
 const TEST_X_ONLY_SIGNET = "tb1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq47zagq";
@@ -67,7 +67,7 @@ describe("buildDrawOutputs", () => {
   });
 
   it("allows an explicit recipient for the draw output while change stays with the borrower", () => {
-    // x-only key of private key 2 — a second fixed public test vector.
+    // x-only key of private key 2, a second fixed public test vector.
     const recipient = borrowerP2trAddress("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5", "signet");
     const outputs = buildDrawOutputs({
       drawAddress: recipient,

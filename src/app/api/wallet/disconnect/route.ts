@@ -4,7 +4,7 @@ import { guardRateLimit, readJsonBody, sessionTokenFromRequest } from "@/app/api
 
 export const dynamic = "force-dynamic";
 
-/** POST /api/wallet/disconnect — revoke the presented session token (idempotent). */
+/** POST /api/wallet/disconnect, revoke the presented session token (idempotent). */
 export async function POST(request: Request) {
   const limited = guardRateLimit(request);
   if (limited) return limited;

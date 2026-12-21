@@ -42,7 +42,7 @@ function check(input: Omit<ReadinessCheck, "blocking"> & { blocking?: boolean })
   return { blocking: true, ...input };
 }
 
-/** Configuration gates only — no network calls. */
+/** Configuration gates only, no network calls. */
 export function configReadiness(): ReadinessReport {
   const network = env.network();
   const checks: ReadinessCheck[] = [];
@@ -250,7 +250,7 @@ export function configReadiness(): ReadinessReport {
 
 /**
  * Configuration gates plus a live daemon probe: chain id, and the vault's real
- * locked value. Never throws — a failure is reported as a failed check so an
+ * locked value. Never throws, a failure is reported as a failed check so an
  * operator can read the whole picture at once.
  */
 export async function probeReadiness(options: { client?: LiveChainClient; vaultRef?: string } = {}): Promise<ReadinessReport> {

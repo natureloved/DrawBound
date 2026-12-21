@@ -7,7 +7,7 @@ import { canonicalVaultRef } from "@/lib/wallet/address";
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/tachi/diagnostics — read-only Tachi network inspection.
+ * GET /api/tachi/diagnostics, read-only Tachi network inspection.
  *
  * The daemon fingerprint (chain id, version, block height, peers, validator
  * set, quorum) used to be public to anyone who asked, and every hit proxied
@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
  *   burst of callers costs one upstream read instead of one per hit.
  *
  * `?probe=1` additionally asks the daemon for its chain id and the vault's
- * locked value — that is two more upstream requests per call, so the route is
+ * locked value, that is two more upstream requests per call, so the route is
  * rate limited and the probe is opt-in rather than the default.
  */
 function validVaultQuery(value: string): boolean {

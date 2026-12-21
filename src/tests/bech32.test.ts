@@ -5,7 +5,7 @@ import { decodeSegwitAddress, isP2trAddress } from "@/lib/wallet/bech32";
  * Bech32/bech32m vectors. The valid entries are cross-checked against an
  * independent reference implementation of BIP-173/BIP-350, because this decoder is
  * what decides "this vault address can exist" for both the ownership-proof gate and
- * the live vault binding — a decoder that is merely self-consistent is worthless.
+ * the live vault binding, a decoder that is merely self-consistent is worthless.
  */
 const VALID = [
   "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", // v0 P2WPKH (bech32)
@@ -22,7 +22,7 @@ const INVALID = [
   "BC1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3T5", // mixed case
   "1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7v8xx0gs", // empty hrp
   "bc1pj6n0edqz0qwx", // too short
-  // Not in the bech32 charset at all — exactly what a prefix sniff accepts:
+  // Not in the bech32 charset at all, exactly what a prefix sniff accepts:
   "tb1pINVALIDINVALIDINVALIDINVALIDINVALIDINVALIDINVALIDINVALIDx",
   "not-an-address",
   "vault:taurus:signet:demo",

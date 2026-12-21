@@ -22,7 +22,7 @@ function polymod(values: number[]): number {
   for (const value of values) {
     // BIP-173's reference loop: the top 5 bits of the 30-bit accumulator decide
     // which generators to mix in, then the accumulator is shifted by 5 and the
-    // next symbol is folded in. (`>> 25` / `& 0x1ffffff`, not 24 / 0xffffff —
+    // next symbol is folded in. (`>> 25` / `& 0x1ffffff`, not 24 / 0xffffff:
     // the off-by-one there silently accepts nothing and rejects everything.)
     const top = chk >>> 25;
     chk = ((chk & 0x1ffffff) << 5) ^ value;

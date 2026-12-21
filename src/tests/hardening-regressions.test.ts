@@ -122,7 +122,7 @@ describe("sessions are bound to their vault", () => {
       }),
     };
     const res = await call(drawPost, req("/api/draw", { headers: { [SESSION_HEADER_NAME]: attacker.token }, body }));
-    // 403 (vault binding) — never the victim's position.
+    // 403 (vault binding), never the victim's position.
     expect(res.status).toBe(403);
     expect(res.json.position).toBeUndefined();
 

@@ -19,7 +19,7 @@ import type { LoanHealthProof } from "../domain/types";
  *
  * Signing-oracle hardening: this module is the last line before a signature
  * exists, so it refuses inputs a caller could use to mint health from
- * nothing — non-positive or non-integer collateral, negative debt, blank
+ * nothing, non-positive or non-integer collateral, negative debt, blank
  * identifiers, unknown networks. Collateral must come from a verified
  * locked-VTXO read (parseVerifiedLockedSats); modeled or caller-supplied
  * collateral is never signed. Transport auth (isOracleRequestAuthorized)

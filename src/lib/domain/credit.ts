@@ -498,7 +498,7 @@ export interface CreditPresentation {
   };
 }
 
-/** API/UI view: live accrual, schedule, reserves, and timelock — no store write. */
+/** API/UI view: live accrual, schedule, reserves, and timelock, no store write. */
 export function presentCredit(position: CreditPosition, now: Date): CreditPresentation {
   const live = withLiveAccrual(position, now);
   const observed = applyDefaultIfNeeded(live, now).position;

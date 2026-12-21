@@ -174,7 +174,7 @@ export class TachiHttpClient {
    * Daemon-side decode of a raw transaction, without broadcasting it.
    *
    * Note the body key: the decode/validate endpoints take `hex`, while the
-   * broadcast endpoints take `tx`. That asymmetry is the daemon's, not a typo —
+   * broadcast endpoints take `tx`. That asymmetry is the daemon's, not a typo:
    * getting it wrong is an opaque 400 at the moment a real transaction is at stake.
    */
   decodeTransaction(txHex: string): Promise<unknown> {

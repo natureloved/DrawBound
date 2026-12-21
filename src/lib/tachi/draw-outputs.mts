@@ -1,16 +1,16 @@
 import { address as btcAddress, networks, payments } from "bitcoinjs-lib";
 
 /**
- * Draw outputs must be owned by the borrower's key — never by a vault P2TR
+ * Draw outputs must be owned by the borrower's key, never by a vault P2TR
  * address.
  *
  * The Tachi team's 2026-11-30 correction: a transfer output paid to a vault
- * P2TR address mints a VTXO owned by that address's Taproot output key — a
- * key nobody holds — so the funds are stranded and unrecoverable (both live
+ * P2TR address mints a VTXO owned by that address's Taproot output key, a
+ * key nobody holds, so the funds are stranded and unrecoverable (both live
  * draws did exactly this: the 1,000-sat draw outputs and the 7,990-sat
  * change outputs are all stranded). A transfer output paid to the address
  * derived from the borrower's x-only key mints a VTXO owned by that key, so
- * the borrower can spend it with their own signature — no quorum, no CSV
+ * the borrower can spend it with their own signature, no quorum, no CSV
  * exit. The address form is `payments.p2tr({ pubkey: xOnly })`: in
  * bitcoinjs-lib the `pubkey` option is the output key, used verbatim, while
  * `internalPubkey` would be tweaked (BIP-341) and produce an output key
@@ -54,7 +54,7 @@ export function borrowerP2trAddress(xOnlyHex: string, network: DrawNetwork): str
  * The two outputs of a draw transfer: the draw amount to the draw address and
  * the change to the change address. A draw pays both to the borrower's key
  * address; an explicit recipient may replace the draw address only. A zero
- * change is omitted — a zero-value output is not a real output.
+ * change is omitted, a zero-value output is not a real output.
  */
 export function buildDrawOutputs(input: {
   drawAddress: string;
@@ -91,7 +91,7 @@ export function p2trOutputKeyHex(address: string): string {
 /**
  * Refuse any transfer output paid to a vault P2TR address. A VTXO minted to
  * that address is owned by the address's Taproot output key, which nobody
- * holds — the funds would be stranded exactly like both live draws' outputs
+ * holds, the funds would be stranded exactly like both live draws' outputs
  * were. Fail closed with the reason, so a builder that regresses stops
  * before anything is signed.
  */
@@ -114,12 +114,12 @@ export function assertNoVaultAddressOutput(
 /**
  * Check the daemon's decode of a built transfer: every output must be owned
  * by one of the expected x-only keys (the borrower's key, or an explicit
- * recipient's key). Pass one expected owner per output, in any order —
+ * recipient's key). Pass one expected owner per output, in any order,
  * duplicates allowed when two outputs share an owner, as a draw's do. The
  * daemon echoes each output's owner as hex (`DecodedTachiTxOutput.owner`); a
  * vault output key here means the builder paid a vault address despite the
  * guards above, so the build stops before broadcast. Counts must match
- * exactly — a missing or extra output is a different transaction from the
+ * exactly, a missing or extra output is a different transaction from the
  * one that was built.
  */
 export function assertDrawOutputOwners(

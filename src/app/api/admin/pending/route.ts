@@ -6,7 +6,7 @@ import { guardRateLimit, hasAdminToken, forbidden, parsePageParams, withStorageE
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/admin/pending — operator view of everything awaiting
+ * GET /api/admin/pending, operator view of everything awaiting
  * reconciliation: write-ahead transition journals (PREPARED / BROADCAST /
  * PENDING / RECONCILE_REQUIRED), receipts carrying a pending transition
  * ref, and frozen positions. Admin token required (x-admin-token); there

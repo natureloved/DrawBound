@@ -22,29 +22,29 @@ import {
 } from "./signet";
 
 /**
- * Real Tachi signet/regtest adapter — the live execution path.
+ * Real Tachi signet/regtest adapter, the live execution path.
  *
  * Safety, in the order it is enforced (every step fails closed):
  *
- *  1. **Network gates** — mainnet needs the full explicit conjunction; the kill
+ *  1. **Network gates**, mainnet needs the full explicit conjunction; the kill
  *     switch blocks every broadcast.
- *  2. **Vault binding** — the ref must be in `ALLOWED_VAULT_REFS` and be a P2TR
+ *  2. **Vault binding**, the ref must be in `ALLOWED_VAULT_REFS` and be a P2TR
  *     address *on the configured network*; fixture-style refs are refused, and so
  *     is a transition that does not say which vault it moves value for.
- *  3. **Exposure cap** — the obligation a live transition creates
+ *  3. **Exposure cap**, the obligation a live transition creates
  *     (`amount × CREDIT_UNIT_SATS`) must fit `MAX_TEST_SATS` on testnet.
- *  4. **Payload shape** — hex, plausible size, and never the synthetic `dbdemo01`
+ *  4. **Payload shape**, hex, plausible size, and never the synthetic `dbdemo01`
  *     rehearsal artifact.
- *  5. **Network attestation** — the daemon must itself advertise the chain id
+ *  5. **Network attestation**, the daemon must itself advertise the chain id
  *     matching `TACHI_NETWORK` (`GET /tachi_nodeInfo`). Without this, "signet" is
  *     only a base-URL guess.
- *  6. **Daemon decode** — `POST /tachi_txDecode` must read the envelope the way the
+ *  6. **Daemon decode**, `POST /tachi_txDecode` must read the envelope the way the
  *     builder wrote it, and its fee must be inside `LIVE_MAX_FEE_SATS`. This is the
  *     vendor-recommended pre-broadcast check; `/tachi_txValidate` is explicitly NOT,
  *     because current daemons reject transactions they themselves have committed.
- *  7. **Broadcast** — `POST /tachi_txBroadcastSync`. A resolved call is NOT
+ *  7. **Broadcast**, `POST /tachi_txBroadcastSync`. A resolved call is NOT
  *     acceptance: the daemon answers HTTP 200 with a non-zero `result.code`.
- *  8. **Commit confirmation** — poll `GET /tachi_tx?hash=` until the daemon reports a
+ *  8. **Commit confirmation**, poll `GET /tachi_tx?hash=` until the daemon reports a
  *     terminal answer. A mempool acceptance can still be dropped at `FinalizeBlock`
  *     (quorum/threshold and fee-balance checks run only there), so a receipt
  *     claiming a transition happens is written after the daemon says it committed.
@@ -53,7 +53,7 @@ import {
  * funds nothing: `txHex` must be a real Taurus-signed transaction supplied by the
  * operator (docs/tachi-integration.md). If confirmation cannot complete, the
  * daemon-reported hash is surfaced rather than a locally derived hash being passed
- * off as a chain reference — and the caller journals it so a retry cannot
+ * off as a chain reference, and the caller journals it so a retry cannot
  * re-broadcast blind.
  */
 
@@ -73,7 +73,7 @@ export interface LiveTransitionReceipt {
   blockHash?: string;
   /** Chain id the daemon attested, so a receipt records which chain it moved value on. */
   chainId?: string;
-  /** Daemon log line for a rejection, verbatim — this is the useful part. */
+  /** Daemon log line for a rejection, verbatim, this is the useful part. */
   daemonLog?: string;
   /** "committed" is the only value that reaches a successful return. */
   status: "committed";
@@ -94,7 +94,7 @@ export interface LiveVaultRead {
 
 /**
  * @deprecated name for `LiveChainClient`. It used to be the two-method reader
- * surface (`getLockedVtxos` + `broadcastTxSync`) — which is precisely the shape
+ * surface (`getLockedVtxos` + `broadcastTxSync`), which is precisely the shape
  * that let a live broadcast happen with no network verification, no decode check
  * and no confirmation, so the alias now names the full surface instead.
  */
@@ -485,9 +485,9 @@ export class LiveTachiAdapter implements TachiAdapter {
     if (!confirmed.committed) {
       throw new TachiLiveError(
         `Broadcast accepted but not observed committed within ${env.liveConfirmTimeoutMs()}ms (tx ${txHash}); ` +
-          "the transaction may still commit — reconcile it before submitting another transition for this position. " +
+          "the transaction may still commit. Reconcile it before submitting another transition for this position. " +
           "A retry must re-submit the exact same txHex bytes (the daemon treats a duplicate as accepted); never rebuild " +
-          "or re-sign, which produces different bytes and a second transaction — the daemon does not enforce transfer " +
+          "or re-sign, which produces different bytes and a second transaction. The daemon does not enforce transfer " +
           "nonces, so replay protection comes from spending the input VTXOs.",
         { code: "UNCONFIRMED", txHash },
       );

@@ -7,7 +7,7 @@ import { hexToBytes } from "@noble/hashes/utils.js";
 /**
  * Canonical transition messages and BIP-340 Schnorr session signing.
  *
- * Browser-safe: uses only @noble/curves (pure JS) and WebCrypto — no node:crypto —
+ * Browser-safe: uses only @noble/curves (pure JS) and WebCrypto, no node:crypto,
  * so the exact same code runs in the vault terminal (signing) and in API routes
  * (verification).
  *
