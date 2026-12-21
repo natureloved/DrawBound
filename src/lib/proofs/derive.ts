@@ -21,7 +21,7 @@ export const MAX_HEALTH_BPS = 65000;
  * which replaces derived attestations with independently signed ones.
  */
 export function deriveHealthProof(
-  position: Pick<CreditPosition, "id" | "vaultRef" | "collateralSats" | "debtUnits">,
+  position: Pick<CreditPosition, "id" | "vaultRef" | "collateralSats" | "debtUnits"> & { totalDebtUnits?: number },
   opts: {
     network?: string;
     now?: Date;
@@ -37,7 +37,8 @@ export function deriveHealthProof(
   // borrowable capacity. There, zero collateral derives zero health, and a zero
   // collateral vault has no credit limit either, so the draw gate denies.
   const collateralSats = position.collateralSats > 0 ? position.collateralSats : env.liveEnabled() ? 0 : 5000;
-  const obligationSats = position.debtUnits * collateralSatsPerUnit();
+  const obligationUnits = Number.isInteger(position.totalDebtUnits) ? position.totalDebtUnits! : position.debtUnits;
+  const obligationSats = obligationUnits * collateralSatsPerUnit();
   const healthBps =
     collateralSats <= 0
       ? 0

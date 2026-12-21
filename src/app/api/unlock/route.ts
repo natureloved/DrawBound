@@ -11,6 +11,9 @@ import {
 import { assertPositionInvariants } from "@/lib/domain/invariants";
 import { canTransition } from "@/lib/domain/state-machine";
 import { authenticateAction } from "@/lib/auth/action-auth";
+import { presentCredit } from "@/lib/domain/credit";
+import { protocolNow } from "@/lib/domain/clock";
+import { preparePosition } from "@/lib/credit-observe";
 import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
 import { addReceipt, commitTransition, forgetProcessedDraw, deleteTransitionJournal, journalIdForFingerprint, getPosition, getProcessedDraw, rememberProcessedDraw, transitionFingerprint, withPositionLock } from "@/lib/store";
 export const dynamic = "force-dynamic";
@@ -99,7 +102,7 @@ async function postHandler(request: Request) {
 
   // Re-read under the lock: the pre-lock snapshot in `before` cannot see a
   // transition that has already committed on this position.
-  const current = (await getPosition(before.id)) ?? before;
+  const current = preparePosition((await getPosition(before.id)) ?? before, protocolNow());
 
   const stale = nonceConflict(nonce, current.nonce);
   if (stale) return stale;
@@ -120,7 +123,7 @@ async function postHandler(request: Request) {
     await addReceipt(receipt);
     return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
   }
-  if (current.debtUnits !== 0) {
+  if ((current.totalDebtUnits ?? current.debtUnits) !== 0) {
     const receipt = createReceipt({
       id: createReceiptId(),
       positionId: current.id,
@@ -225,7 +228,14 @@ async function postHandler(request: Request) {
   });
   await commitTransition(next, receipt, outcome.journalId);
   await rememberProcessedDraw(fingerprint, receipt);
-  return NextResponse.json({ decision: "ALLOW", receipt, position: next, ...(isLiveMode() ? { transition } : {}) });
+  const presented = presentCredit(next, protocolNow());
+  return NextResponse.json({
+    decision: "ALLOW",
+    receipt,
+    position: presented.position,
+    credit: presented.credit,
+    ...(isLiveMode() ? { transition } : {}),
+  });
   });
 }
 

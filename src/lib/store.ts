@@ -10,6 +10,7 @@ import type {
   TransitionJournalEntry,
 } from "./domain/types";
 import { calculateCreditLimit } from "./domain/covenant";
+import { normalizeCreditPosition } from "./domain/credit";
 import { fixtureProof } from "./proofs/fixtures";
 import { db, seedDemoPosition, MAX_POSITIONS, type PageOptions } from "./db/storage";
 import { env } from "./config/env";
@@ -154,7 +155,7 @@ async function migrateLegacyPositions(stored: CreditPosition[]): Promise<void> {
     const canonical = canonicalVaultRef(pos.vaultRef);
     const demo = Boolean(pos.demo) || isDemoVault(canonical);
     const normalized: CreditPosition = {
-      ...pos,
+      ...normalizeCreditPosition(pos),
       vaultRef: canonical,
       ...(pos.ownershipAddress ? { ownershipAddress: canonicalVaultRef(pos.ownershipAddress) } : {}),
       ...(demo ? { demo: true } : {}),
@@ -310,7 +311,7 @@ export function transitionFingerprint(
 export async function getPosition(positionId: string): Promise<CreditPosition | null> {
   await ensureLoaded();
   const pos = positions.get(positionId);
-  return pos ? structuredClone(pos) : null;
+  return pos ? structuredClone(normalizeCreditPosition(pos)) : null;
 }
 
 export class PositionNotFoundError extends Error {
@@ -336,10 +337,11 @@ export async function requirePosition(positionId: string): Promise<CreditPositio
 export async function listPositions(page?: PageOptions): Promise<CreditPosition[]> {
   await ensureLoaded();
   const all = [...positions.values()].sort((a, b) => a.id.localeCompare(b.id));
-  if (!page) return structuredClone(all);
+  const normalized = all.map((entry) => normalizeCreditPosition(entry));
+  if (!page) return structuredClone(normalized);
   const limit = Math.min(Math.max(page.limit ?? 100, 1), 500);
   const offset = Math.max(page.offset ?? 0, 0);
-  return structuredClone(all.slice(offset, offset + limit));
+  return structuredClone(normalized.slice(offset, offset + limit));
 }
 
 export async function countPositions(): Promise<number> {
@@ -527,6 +529,11 @@ export async function connectVault(
       vaultRef: canonical,
       collateralSats: collateral,
       debtUnits: 0,
+      principalUnits: 0,
+      accruedInterestUnits: 0,
+      totalDebtUnits: 0,
+      issuedCreditUnits: 0,
+      creditUnit: "dbSTRC",
       creditLimitUnits: calculateCreditLimit(collateral),
       minHealthBps: env.minHealthBps(),
       state: "COLLATERALIZED",

@@ -1,8 +1,10 @@
 # DrawBound
 
-DrawBound is a proof-gated native-BTC spend covenant for Tachi signet — a testnet demonstrator, not a lending product. BTC collateral is represented by a TAURUS vault reference; a fresh HAT/RIP-shaped loan-health proof is the covenant that authorizes a SatVM transition. Unhealthy or stale evidence freezes new draws, while repayment and the documented unilateral exit path remain available.
+DrawBound is a showcase for **Tachi OP_FREEDOM Bounty #5 (STRC — self-custodial, institutional-grade Bitcoin-backed digital credit)**. BTC locked in a TAURUS vault backs issued **dbSTRC** credit units on the DrawBound ledger. dbSTRC is a BTC-denominated ledger unit (`CREDIT_UNIT_SATS`, default 10 sats), not an on-chain token and not a wrapped asset.
 
-Honest status (2026-12-20): the public deployment runs in **fixture mode** (simulated transitions, modeled collateral) — see "Going live" in [docs/deployment.md](docs/deployment.md) for blockers B1–B7. Live signet draws and a collateral lock are recorded in [docs/tachi-integration.md](docs/tachi-integration.md), but they were **operator-signed from the command line** (no browser signing yet), the draw leg is a **borrower self-transfer** (no lender funds move; only repay pays a distinct lender key), and **no live repay or live unlock has been recorded**. Do not describe the current system as credit, and do not point it at mainnet.
+End-to-end flow: deposit BTC → issue dbSTRC credit → accrue fixed-rate interest and track the repayment schedule → repay (partial or full) or handle default / TAURUS timelock recourse → unlock collateral.
+
+Honest status (2026-12-21): the public deployment runs in **fixture mode** (simulated transitions, modeled collateral) — see "Going live" in [docs/deployment.md](docs/deployment.md) for blockers B1–B7. Live signet draws and a collateral lock are recorded in [docs/tachi-integration.md](docs/tachi-integration.md), but they were **operator-signed from the command line** (no browser signing yet), the draw leg is a **borrower self-transfer** (no lender funds move; only repay pays a distinct lender key), and **no live repay or live unlock has been recorded**. Signet only. Do not point this at mainnet.
 
 ## Quickstart
 
@@ -16,7 +18,7 @@ The app is two pages:
 | Route | What it is |
 |---|---|
 | `/` | Landing page — what the protocol claims, with links into the terminal |
-| `/vault` | **Vault Terminal** — the actual self-custodial session flow (connect, draw, repay, unlock) |
+| `/vault` | **Vault Terminal** — connect, issue dbSTRC, track interest/schedule/reserves, repay, default/timelock, unlock |
 
 Every flow described below happens in `/vault`.
 
@@ -151,7 +153,7 @@ Two interchangeable backends behind one `StorageBackend` interface, chosen with 
 - `json` — atomic serialized JSON-file writes at `DATA_DIR/drawbound.json` for local fixture rehearsal; single instance, fails closed on corruption or write errors, and live mode refuses it at boot.
 - `sqlite` (durable default: pinned in the Docker image and `fly.toml`, and selected automatically when `DATA_DIR` is declared in production or live mode is armed) — Node 24's built-in `node:sqlite` (zero dependencies), WAL journal, transactional, indexed receipts; auto-imports an existing JSON store on first open and archives it. A corrupt store fails closed on either backend and is never seeded over.
 
-All writes are awaited before a decision is returned, write errors surface as failures rather than successful decisions, and every live broadcast is preceded by a durable write-ahead journal entry plus an atomic seen-transaction claim: a crash between broadcast and local commit freezes the position for reconciliation on the next load instead of allowing a second broadcast. The public Vercel deployment is ephemeral — positions, receipts and sessions live in per-container memory and can reset or disagree between requests; run the Docker image or Fly with a volume (and `DB_BACKEND=sqlite`) for a durable demo. See [docs/deployment.md](docs/deployment.md) for Docker, CI, environment reference, and the production hardening checklist; [docs/credit-economics.md](docs/credit-economics.md) records the credit-model decisions (unit definition, lender stance, zero interest, freeze-only risk policy).
+All writes are awaited before a decision is returned, write errors surface as failures rather than successful decisions, and every live broadcast is preceded by a durable write-ahead journal entry plus an atomic seen-transaction claim: a crash between broadcast and local commit freezes the position for reconciliation on the next load instead of allowing a second broadcast. The public Vercel deployment is ephemeral — positions, receipts and sessions live in per-container memory and can reset or disagree between requests; run the Docker image or Fly with a volume (and `DB_BACKEND=sqlite`) for a durable demo. See [docs/deployment.md](docs/deployment.md) for Docker, CI, environment reference, and the production hardening checklist; [docs/credit-economics.md](docs/credit-economics.md) records the credit-model decisions (dbSTRC units, fixed APR/term, interest accrual, default and TAURUS timelock recourse).
 
 ## Documentation
 

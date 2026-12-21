@@ -21,7 +21,24 @@ export function assertPositionInvariants(position: CreditPosition): void {
       throw new Error(`Position ${field} must be a non-negative integer, got ${value}`);
     }
   }
-  if (position.debtUnits > position.creditLimitUnits) throw new Error("Debt exceeds credit limit");
+  const principal = position.principalUnits ?? position.debtUnits;
+  const interest = position.accruedInterestUnits ?? 0;
+  if (!Number.isInteger(principal) || principal < 0) {
+    throw new Error(`Position principalUnits must be a non-negative integer, got ${principal}`);
+  }
+  if (!Number.isInteger(interest) || interest < 0) {
+    throw new Error(`Position accruedInterestUnits must be a non-negative integer, got ${interest}`);
+  }
+  if (position.totalDebtUnits != null && position.totalDebtUnits !== principal + interest) {
+    throw new Error("totalDebtUnits must equal principalUnits + accruedInterestUnits");
+  }
+  if (position.debtUnits !== (position.totalDebtUnits ?? principal + interest) && position.principalUnits != null) {
+    throw new Error("debtUnits must equal the total obligation (principal + accrued interest)");
+  }
+  // Credit limit bounds issued principal. Accrued interest may push the total
+  // obligation above the nominal limit; that is a health/default event, not
+  // an invariant break, and the position must remain repayable.
+  if (principal > position.creditLimitUnits) throw new Error("Principal exceeds credit limit");
   if (position.exitStatus === "AVAILABLE" && position.debtUnits !== 0) {
     throw new Error("Collateral cannot be available while debt is nonzero");
   }

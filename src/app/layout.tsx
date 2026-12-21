@@ -49,9 +49,9 @@ export const metadata: Metadata = {
   // Without metadataBase Next warns and emits a relative path that most
   // crawlers and chat clients silently drop — which defeats the banner.
   metadataBase: new URL(SITE_URL),
-  title: "DrawBound: Credit with a hard limit, proven before it moves",
+  title: "DrawBound: BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5",
   description:
-    "Self-custodial native-BTC credit on Tachi signet. Collateral locked in Taurus vaults; every draw is checked against a signed health proof before it settles. The proof decides. We just show the maths.",
+    "Self-custodial Bitcoin-backed digital credit on Tachi signet. Lock BTC in a TAURUS vault, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and unilateral-exit path.",
   // Brand assets live in public/brand/. The banner is the Open Graph card —
   // 1200x630 is the canonical size every major chat app and crawler crops to.
   icons: {
@@ -65,24 +65,24 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "DrawBound",
     url: SITE_URL,
-    title: "DrawBound: Credit with a hard limit, proven before it moves",
+    title: "DrawBound: BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5",
     description:
-      "Self-custodial native-BTC credit on Tachi signet. Collateral locked in Taurus vaults; every draw is checked against a signed health proof before it settles. The proof decides. We just show the maths.",
+      "Self-custodial Bitcoin-backed digital credit on Tachi signet. Lock BTC in a TAURUS vault, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and unilateral-exit path.",
     images: [
       {
         url: OG_IMAGE_URL,
         secureUrl: OG_IMAGE_URL,
         width: 1200,
         height: 630,
-        alt: "DrawBound — credit with a hard limit, proven before it moves.",
+        alt: "DrawBound — BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "DrawBound: Credit with a hard limit, proven before it moves",
+    title: "DrawBound: BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5",
     description:
-      "Self-custodial native-BTC credit on Tachi signet. Collateral locked in Taurus vaults; every draw is checked against a signed health proof before it settles. The proof decides. We just show the maths.",
+      "Self-custodial Bitcoin-backed digital credit on Tachi signet. Lock BTC in a TAURUS vault, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and unilateral-exit path.",
     images: [OG_IMAGE_URL],
   },
   appleWebApp: {

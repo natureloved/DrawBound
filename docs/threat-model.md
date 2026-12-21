@@ -37,4 +37,4 @@ The synthetic demo transition payload is tagged with a `dbdemo01` magic prefix; 
 
 ## Out of scope
 
-Liquidation (unhealthy positions freeze draws but are never force-closed — the exit is operator-executed via Taurus unilateral-exit tooling; see docs/credit-economics.md), oracle key custody beyond the bearer token and loopback bind, custody, regulatory compliance, mainnet deployment, dynamic interest rates, lender matching, credit scoring, and multi-instance horizontal scaling (the store is a local file by design; see docs/deployment.md).
+Automated on-chain seizure (default records a ledger recourse claim and displays the TAURUS 1008-block CSV window; this server cannot broadcast a liquidation), oracle key custody beyond the bearer token and loopback bind, custody, regulatory compliance, mainnet deployment, floating interest rates, lender matching, credit scoring, and multi-instance horizontal scaling (the store is a local file by design; see docs/deployment.md).

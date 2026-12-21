@@ -2,7 +2,7 @@ import type { NextResponse } from "next/server";
 import { badRequest, forbidden, resolveSession, unauthorized } from "@/app/api/_lib/http";
 import type { Session } from "@/lib/auth/sessions";
 import { getPosition } from "@/lib/store";
-import type { Action, CreditPosition } from "@/lib/domain/types";
+import type { CreditPosition, SignedAction } from "@/lib/domain/types";
 import { canonicalTransitionMessage, verifyCanonical } from "@/lib/wallet/canonical";
 import { canonicalVaultRef } from "@/lib/wallet/address";
 
@@ -44,7 +44,7 @@ function parseInteger(body: Record<string, unknown>, field: string): number | nu
 export async function authenticateAction(
   request: Request,
   body: Record<string, unknown>,
-  action: Action,
+  action: SignedAction,
 ): Promise<AuthResult> {
   const session = resolveSession(request, body);
   if (!session) return { ok: false, response: unauthorized("Missing or expired session; connect a wallet first") };
