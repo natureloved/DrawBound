@@ -11,6 +11,9 @@ import {
 } from "@/app/api/_lib/transition";
 import { canTransition } from "@/lib/domain/state-machine";
 import type { CreditPosition } from "@/lib/domain/types";
+import { applyRepayment, presentCredit } from "@/lib/domain/credit";
+import { protocolNow } from "@/lib/domain/clock";
+import { preparePosition } from "@/lib/credit-observe";
 import { deriveHealthProof } from "@/lib/proofs/derive";
 import { authenticateAction } from "@/lib/auth/action-auth";
 import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody } from "@/app/api/_lib/http";
@@ -38,13 +41,10 @@ async function postHandler(request: Request) {
   // lock like every transition.
   const fingerprint = transitionFingerprint(before.id, "REPAY", amount, nonce, session.publicKey);
 
-  const applyRepay = (current: CreditPosition, repayable: number): CreditPosition => {
-    const debtUnits = current.debtUnits - repayable;
+  const applyRepay = (current: CreditPosition, amount: number): CreditPosition => {
+    const applied = applyRepayment(current, amount, protocolNow());
     const next: CreditPosition = {
-      ...current,
-      debtUnits,
-      state: debtUnits === 0 ? "REPAID" : current.state,
-      exitStatus: debtUnits === 0 ? "AVAILABLE" : current.exitStatus,
+      ...applied.position,
       nonce: current.nonce + 1,
     };
     next.latestProof = deriveHealthProof(next);
@@ -85,8 +85,7 @@ async function postHandler(request: Request) {
       await forgetProcessedDraw(fingerprint);
         await deleteTransitionJournal(journalIdForFingerprint(fingerprint));
     } else {
-      const repayable = Math.min(amount, atJournal.debtUnits);
-      const next = applyRepay(atJournal, repayable);
+      const next = applyRepay(atJournal, amount);
       try {
         assertPositionInvariants(next);
       } catch (error) {
@@ -130,8 +129,8 @@ async function postHandler(request: Request) {
 
   // Re-read under the lock so `current` reflects every transition that has
   // already committed, not the pre-lock snapshot in `before`.
-  const current = (await getPosition(before.id)) ?? before;
-  const repayable = Math.min(amount, current.debtUnits);
+  const current = preparePosition((await getPosition(before.id)) ?? before, protocolNow());
+  const repayable = Math.min(amount, current.totalDebtUnits ?? current.debtUnits);
 
   const stale = nonceConflict(nonce, current.nonce);
   if (stale) return stale;
@@ -172,7 +171,7 @@ async function postHandler(request: Request) {
   }
 
   // Compute and assert the post-repay position BEFORE broadcast.
-  const next = applyRepay(current, repayable);
+  const next = applyRepay(current, amount);
   try {
     assertPositionInvariants(next);
   } catch (error) {
@@ -242,7 +241,18 @@ async function postHandler(request: Request) {
   });
   await commitTransition(next, receipt, outcome.journalId);
   await rememberProcessedDraw(fingerprint, receipt);
-  return NextResponse.json({ decision: "ALLOW", receipt, position: next, ...(isLiveMode() && transition ? { transition } : {}) });
+  const presented = presentCredit(next, protocolNow());
+  return NextResponse.json({
+    decision: "ALLOW",
+    receipt,
+    position: presented.position,
+    credit: presented.credit,
+    repayment: {
+      interestPaidUnits: Math.min(repayable, current.accruedInterestUnits ?? 0),
+      principalPaidUnits: repayable - Math.min(repayable, current.accruedInterestUnits ?? 0),
+    },
+    ...(isLiveMode() && transition ? { transition } : {}),
+  });
   });
 }
 

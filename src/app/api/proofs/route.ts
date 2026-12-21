@@ -7,6 +7,8 @@ import { getPosition, setProof } from "@/lib/store";
 import { isLiveMode } from "@/lib/tachi";
 import { badRequest, resolveSession, guardRateLimit, withStorageErrorHandling, readJsonBody, unauthorized } from "@/app/api/_lib/http";
 import { env } from "@/lib/config/env";
+import { withLiveAccrual } from "@/lib/domain/credit";
+import { protocolNow } from "@/lib/domain/clock";
 
 export const dynamic = "force-dynamic";
 
@@ -46,8 +48,9 @@ async function postHandler(request: Request) {
   const body = await readJsonBody(request);
   const session = resolveSession(request, body);
   if (!session) return unauthorized("Missing or expired session; connect a wallet first");
-  const current = await getPosition(session.positionId);
-  if (!current) return unauthorized("Session references an unknown position; reconnect");
+  const stored = await getPosition(session.positionId);
+  if (!stored) return unauthorized("Session references an unknown position; reconnect");
+  const current = withLiveAccrual(stored, protocolNow());
 
   if (body.kind !== undefined) {
     return badRequest("Fixture proof kinds were removed; POST without kind to refresh the debt-aware proof for your position");
@@ -68,7 +71,7 @@ async function postHandler(request: Request) {
         vaultRef: current.vaultRef,
         positionId: current.id,
         network: env.network(),
-        debtUnits: current.debtUnits,
+        debtUnits: current.totalDebtUnits ?? current.debtUnits,
         collateralSats: current.collateralSats,
       });
     } catch (error) {

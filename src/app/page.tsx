@@ -24,10 +24,11 @@ import { ProofGate } from "@/components/proof-gate";
  */
 
 const MARQUEE_ITEMS = [
-  "Covenant-enforced limits",
-  "Self-custody, always",
-  "Proof-gated draws",
-  "Freeze, never forced liquidation",
+  "OP_FREEDOM Bounty #5",
+  "dbSTRC BTC-backed credit",
+  "Fixed APR and maturity",
+  "Proof-of-reserves dashboard",
+  "TAURUS 1008-block exit",
   "Tachi signet",
 ];
 
@@ -41,7 +42,7 @@ function Headline({ reduced }: { reduced: boolean | null }) {
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0.3 } : { ...SPRING, delay: 0.08 }}
       >
-        Credit with a hard limit,
+        Bitcoin-backed credit,
       </motion.span>
       <motion.span
         className="block"
@@ -49,7 +50,7 @@ function Headline({ reduced }: { reduced: boolean | null }) {
         animate={{ opacity: 1, y: 0 }}
         transition={reduced ? { duration: 0.3, delay: 0.08 } : { ...SPRING, delay: 0.18 }}
       >
-        <em>proven</em> before it moves.
+        issued as <em>dbSTRC</em>.
       </motion.span>
     </h1>
   );
@@ -79,7 +80,7 @@ export default function Home() {
                 transition={reduced ? { duration: 0.25 } : { ...SPRING, delay: 0 }}
               >
                 <span className="pulse-dot" />
-                Tachi signet prototype · fixture demo by default
+                OP_FREEDOM Bounty #5 · STRC · signet prototype
               </motion.div>
 
               <Headline reduced={reduced} />
@@ -90,10 +91,10 @@ export default function Home() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={reduced ? { duration: 0.3, delay: 0.1 } : { ...SPRING, delay: 0.3 }}
               >
-                DrawBound turns locked bitcoin into a disciplined credit line. Every draw is checked against a
-                loan-health proof (signed by an allowlisted oracle in strict mode) — the limit is arithmetic, not a
-                policy. The public terminal runs in fixture mode: rehearsal first, live signet only when an operator
-                arms it.
+                DrawBound is a self-custodial, BTC-backed digital credit showcase for Tachi OP_FREEDOM Bounty #5.
+                Lock sats in a TAURUS vault, issue dbSTRC credit units, accrue a fixed APR to a fixed maturity, then
+                repay in part or in full — or follow the default and 1008-block unilateral-exit path. dbSTRC is a
+                ledger unit backed by locked BTC, not an on-chain token. The public terminal runs in fixture mode.
               </motion.p>
 
               <motion.div
@@ -133,8 +134,8 @@ export default function Home() {
                   </span>
                   <span className="text-[var(--border)] text-sm select-none">•</span>
                   <span className="flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="font-semibold text-sm sm:text-base text-[var(--text)]">0%</span>
-                    <span>Interest in v0.3</span>
+                    <span className="font-semibold text-sm sm:text-base text-[var(--text)]">8%</span>
+                    <span>Default fixed APR, 90-day term</span>
                   </span>
                   <span className="text-[var(--border)] text-sm select-none">•</span>
                   <span className="flex items-center gap-1.5 whitespace-nowrap">
@@ -268,9 +269,9 @@ export default function Home() {
                 </div>
                 <span className="font-mono text-xs text-[var(--text-dim)]">01</span>
               </div>
-              <h3 className="font-display text-xl font-medium mb-2">Lock</h3>
+              <h3 className="font-display text-xl font-medium mb-2">Deposit BTC</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Lock native BTC in a Taurus vault (signet in this prototype). The collateral is not wrapped or bridged
+                Lock native BTC in a TAURUS vault (signet in this prototype). The collateral is not wrapped or bridged
                 by DrawBound.
               </p>
             </div>
@@ -303,10 +304,10 @@ export default function Home() {
                 </div>
                 <span className="font-mono text-xs text-[var(--text-dim)]">03</span>
               </div>
-              <h3 className="font-display text-xl font-medium mb-2">Draw</h3>
+              <h3 className="font-display text-xl font-medium mb-2">Issue dbSTRC</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Credit is drawn only up to the max drawable at the health floor. Draw attempts beyond it are refused by
-                the covenant gate before anything is signed or broadcast.
+                Draws issue dbSTRC credit units against locked sats, up to the max drawable at the health floor, with a
+                fixed APR and maturity chosen at first issuance.
               </p>
             </div>
 
@@ -321,10 +322,10 @@ export default function Home() {
                 </div>
                 <span className="font-mono text-xs text-[var(--text-dim)]">04</span>
               </div>
-              <h3 className="font-display text-xl font-medium mb-2">Settle</h3>
+              <h3 className="font-display text-xl font-medium mb-2">Repay or recourse</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                Repay (in full or in part), then unlock. The proof is refreshed at connect and on demand, and each
-                transition is reconciled against the latest vault read — not continuously on-chain.
+                Interest accrues deterministically. Repay in part or in full, then unlock. Past maturity or below the
+                liquidation health threshold, the position defaults and the TAURUS 1008-block CSV exit window is shown.
               </p>
             </div>
           </div>
@@ -722,9 +723,9 @@ export default function Home() {
             06 / Get involved
           </div>
           <h2 id="cta-heading" className="reveal headline text-[clamp(2.2rem,5vw,4rem)] mb-7">
-            Build credit that <em>provably</em>
+            Issue dbSTRC credit that
             <br />
-            cannot outrun its backing.
+            cannot outrun its <em>BTC backing</em>.
           </h2>
           <p className="reveal text-[var(--text-muted)] text-lg lg:text-xl font-light max-w-2xl mx-auto mb-10 leading-relaxed">
             DrawBound is open-source and in active development. Read the spec, audit the mechanism, or open the

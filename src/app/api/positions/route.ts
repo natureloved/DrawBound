@@ -10,6 +10,9 @@ import { calculateCreditLimit } from "@/lib/domain/covenant";
 import { restoreKeyHashFor } from "@/lib/auth/possession";
 import { env } from "@/lib/config/env";
 import type { CreditPosition } from "@/lib/domain/types";
+import { observeAndPresent } from "@/lib/credit-observe";
+import { protocolNow } from "@/lib/domain/clock";
+import { presentCredit } from "@/lib/domain/credit";
 
 export const dynamic = "force-dynamic";
 
@@ -92,10 +95,16 @@ async function getHandler(request: Request) {
   const positions = admin ? await listPositions(page) : [];
   const totalPositions = admin ? await countPositions() : undefined;
 
+  const presented = position ? await observeAndPresent(position, protocolNow()) : null;
+  const presentedList = admin
+    ? positions.map((entry) => presentCredit(entry, protocolNow()).position)
+    : [];
+
   return NextResponse.json(
     {
-      position,
-      positions,
+      position: presented?.position ?? null,
+      credit: presented?.credit ?? null,
+      positions: presentedList,
       ...(admin ? { pagination: { ...page, total: totalPositions, returned: positions.length } } : {}),
       adapterMode: isLiveMode() ? "live" : "fixture",
       ownershipVerified: session?.ownershipVerified ?? null,
@@ -139,6 +148,11 @@ async function postHandler(request: Request) {
     vaultRef,
     collateralSats,
     debtUnits: 0,
+    principalUnits: 0,
+    accruedInterestUnits: 0,
+    totalDebtUnits: 0,
+    issuedCreditUnits: 0,
+    creditUnit: "dbSTRC",
     creditLimitUnits: calculateCreditLimit(collateralSats),
     minHealthBps: env.minHealthBps(),
     state: "COLLATERALIZED",

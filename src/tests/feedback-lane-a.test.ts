@@ -91,7 +91,7 @@ describe("N1 owner restore via pinned session key", () => {
     }));
     expect((await draw.json()).decision).toBe("ALLOW");
 
-    // Reload: same browser key, fresh possession proof, no admin/ownership.
+    // Reload: same browser key (tab-scoped restore), fresh possession proof, no admin/ownership.
     const restored = await connect(vault, first.kp);
     expect(restored.res.status).toBe(200);
     expect(restored.json.restored).toBe(true);

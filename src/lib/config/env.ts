@@ -61,6 +61,11 @@ const envSchema = z.object({
     .union([z.string().regex(/^[0-9a-fA-F]{64}$/), z.literal("")])
     .default(""),
   MIN_HEALTH_BPS: z.coerce.number().int().positive().default(12500),
+  DEFAULT_INTEREST_RATE_BPS: z.coerce.number().int().nonnegative().max(10_000).default(800),
+  DEFAULT_TERM_DAYS: z.coerce.number().int().positive().max(3650).default(90),
+  LIQUIDATION_HEALTH_BPS: z.coerce.number().int().positive().default(11000),
+  LIQUIDATION_PENALTY_BPS: z.coerce.number().int().nonnegative().max(10_000).default(500),
+  TAURUS_CSV_BLOCKS: z.coerce.number().int().positive().max(100_000).default(1008),
   PROOF_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(300),
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(720),
   // Session-token HMAC key. Empty means "unset": fine for local dev/tests
@@ -247,6 +252,14 @@ function readInt(name: string, fallback: number): number {
   return parsed;
 }
 
+function readNonNegativeInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) invalid(name, `expected a non-negative integer, got "${raw}"`);
+  return parsed;
+}
+
 function readList(name: string): string[] {
   return (process.env[name] ?? "")
     .split(",")
@@ -337,6 +350,21 @@ export const env = {
   },
   minHealthBps(): number {
     return readInt("MIN_HEALTH_BPS", 12500);
+  },
+  defaultInterestRateBps(): number {
+    return readNonNegativeInt("DEFAULT_INTEREST_RATE_BPS", 800);
+  },
+  defaultTermDays(): number {
+    return readInt("DEFAULT_TERM_DAYS", 90);
+  },
+  liquidationHealthBps(): number {
+    return readInt("LIQUIDATION_HEALTH_BPS", 11000);
+  },
+  liquidationPenaltyBps(): number {
+    return readNonNegativeInt("LIQUIDATION_PENALTY_BPS", 500);
+  },
+  taurusCsvBlocks(): number {
+    return readInt("TAURUS_CSV_BLOCKS", 1008);
   },
   proofMaxAgeSeconds(): number {
     return readInt("PROOF_MAX_AGE_SECONDS", 300);

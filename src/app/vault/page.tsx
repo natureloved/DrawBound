@@ -6,7 +6,7 @@ import type { CreditPosition, DecisionReceipt } from "@/lib/domain/types";
 import type { TachiReadOnlySnapshot } from "@/lib/tachi/read-only";
 import { explorerTxUrl, txHashFromTransitionRef } from "@/lib/tachi/explorer";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
+import { generateSessionKeypair, sessionKeypairFromPrivate, signCanonical } from "@/lib/wallet/canonical";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { LogoMark } from "@/components/logo-mark";
 import { ProofSlider } from "@/components/proof-slider";
@@ -29,10 +29,67 @@ type PositionView = CreditPosition & {
   lockedSats?: number | null;
   creditUnitSats?: number;
   proofBasis?: string;
+  principalUnits?: number;
+  accruedInterestUnits?: number;
+  totalDebtUnits?: number;
+  issuedCreditUnits?: number;
+  loanTerms?: { preset: string; interestRateBps: number; termDays: number; maturityAt: string; scheduleKind: string };
+};
+
+type CreditView = {
+  ticker?: string;
+  terms?: {
+    preset: string;
+    interestRateBps: number;
+    termDays: number;
+    scheduleKind: string;
+    openedAt: string;
+    maturityAt: string;
+  } | null;
+  schedule?: Array<{
+    index: number;
+    kind: string;
+    dueAt: string;
+    principalDueUnits: number;
+    interestDueUnits: number;
+    totalDueUnits: number;
+    status: string;
+  }>;
+  reserves?: {
+    collateralSats: number;
+    issuedCreditUnits: number;
+    principalUnits: number;
+    accruedInterestUnits: number;
+    outstandingObligationUnits: number;
+    outstandingObligationSats: number;
+    ltvBps: number;
+    healthBps: number;
+    reserveRatioBps: number;
+    minHealthBps: number;
+    liquidationHealthBps: number;
+  };
+  defaultTrigger?: string | null;
+  recourse?: {
+    trigger: string;
+    claimUnits: number;
+    penaltyUnits: number;
+    settledUnits: number;
+    status: string;
+  } | null;
+  timelock?: {
+    csvBlocks: number;
+    startedAt?: string;
+    availableAt?: string;
+    blocksRemaining?: number;
+    status: string;
+    path: string;
+  };
+  payoffUnits?: number;
 };
 
 type ApiResult = {
   position?: PositionView;
+  credit?: CreditView | null;
   lockedSats?: number | null;
   liveReadOk?: boolean;
   proofBasis?: string;
@@ -98,6 +155,11 @@ let inMemoryPrivateKey: string | null = null;
 
 export function rememberSessionKey(privateKey: string): void {
   inMemoryPrivateKey = privateKey;
+  try {
+    window.sessionStorage.setItem(TAB_SESSION_KEY, privateKey);
+  } catch {
+    // sessionStorage may be unavailable; in-memory key still works for this load.
+  }
 }
 
 export function currentSessionKey(): string | null {
@@ -106,9 +168,30 @@ export function currentSessionKey(): string | null {
 
 export function forgetSessionKey(): void {
   inMemoryPrivateKey = null;
+  try {
+    window.sessionStorage.removeItem(TAB_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function restoreTabSessionKey(): string | null {
+  if (inMemoryPrivateKey) return inMemoryPrivateKey;
+  try {
+    const stored = window.sessionStorage.getItem(TAB_SESSION_KEY);
+    if (stored && /^[0-9a-fA-F]{64}$/.test(stored)) {
+      inMemoryPrivateKey = stored;
+      return stored;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 const SESSION_KEY = "drawbound:session";
+/** Tab-scoped restore key: survives reload, never written to localStorage. */
+const TAB_SESSION_KEY = "drawbound:tab-session-key";
 const SESSION_HEADER = "x-drawbound-session";
 const DEMO_VAULT = "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3";
 /**
@@ -180,7 +263,9 @@ function maxDrawableUnits(position: PositionView, satsPerUnit: number): number {
   if (!Number.isInteger(satsPerUnit) || satsPerUnit <= 0) return 0;
   const healthCap = Math.floor((collateralSats * 10000) / (minHealthBps * satsPerUnit));
   const nominal = creditLimitUnits || Math.floor(collateralSats / satsPerUnit);
-  return Math.max(0, Math.min(nominal, healthCap) - debtUnits);
+  const obligation = Number.isInteger(position.totalDebtUnits) ? position.totalDebtUnits! : debtUnits;
+  if (position.state === "DEFAULTED" || position.state === "LIQUIDATING" || position.state === "EXITED") return 0;
+  return Math.max(0, Math.min(nominal, healthCap) - obligation);
 }
 
 const formatDate = (value?: string) =>
@@ -227,6 +312,8 @@ export default function VaultPage() {
   const [refreshingProof, setRefreshingProof] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(0);
+  const [credit, setCredit] = useState<CreditView | null>(null);
+  const [loanPreset, setLoanPreset] = useState("standard");
 
   const isLive = adapterMode === "live";
   // Motion consent: spring-based feedback is replaced by instant state
@@ -282,6 +369,7 @@ export default function VaultPage() {
         const positionData = await p.json();
         const receiptData = await r.json();
         setPosition(positionData.position ?? null);
+        setCredit(positionData.credit ?? null);
         setAdapterMode(String(positionData.adapterMode ?? "fixture").toLowerCase());
         setReceipts(receiptData.receipts ?? []);
         setNowMs(Date.now());
@@ -296,6 +384,7 @@ export default function VaultPage() {
   useEffect(() => {
     let cancelled = false;
     const restore = async () => {
+      restoreTabSessionKey();
       if (window.sessionStorage.getItem(ENCRYPTED_SESSION_KEY)) {
         // Opt-in remembered session: locked until the passphrase is entered.
         setHasEncryptedSession(true);
@@ -337,6 +426,7 @@ export default function VaultPage() {
         }
         setSession(stored);
         setPosition(data.position);
+        setCredit(data.credit ?? null);
         setAdapterMode(String(data.adapterMode ?? "fixture").toLowerCase());
         setNowMs(Date.now());
         // A restored session is unusable for signing: the private key lives only
@@ -352,7 +442,7 @@ export default function VaultPage() {
           setPosition(null);
           setNotice({
             tone: "info",
-            text: "Your session ended with the page. Reconnect your vault to authorize transitions — a new signing key is generated on this device.",
+            text: "Your signing key is not available in this tab. Reconnect with the same vault — this tab restores its key after a reload; a new tab needs the pinned restore key or a bound BIP-322 ownership proof.",
           });
           await refresh();
           return;
@@ -396,6 +486,7 @@ export default function VaultPage() {
           return data;
         }
         if (data.position) setPosition(data.position);
+        if (data.credit) setCredit(data.credit);
         if (data.receipt) {
           setReceipts((current) =>
             data.idempotent || current.some((r) => r.id === data.receipt!.id)
@@ -452,8 +543,10 @@ export default function VaultPage() {
       setConnecting(true);
       setConnectError(null);
       try {
-        // Ephemeral browser keypair: the private key stays on this device.
-        const keypair = generateSessionKeypair();
+        // Reuse the tab-scoped restore key after a reload so an indebted owner
+        // can reconnect without a 403. A fresh visit still mints a new key.
+        const restoredKey = restoreTabSessionKey();
+        const keypair = restoredKey ? sessionKeypairFromPrivate(restoredKey) : generateSessionKeypair();
         const challengeRes = await fetch("/api/wallet/challenge", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -478,6 +571,7 @@ export default function VaultPage() {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error((data as ApiResult).detail ?? (data as ApiResult).error ?? "Wallet connection failed");
         const connectData = data as ApiResult;
+        if (connectData.credit) setCredit(connectData.credit);
         const stored: StoredSession = {
           vaultRef,
           positionId: String(connectData.position?.id ?? ""),
@@ -590,6 +684,7 @@ export default function VaultPage() {
     setSession(null);
     setOwnershipVerified(false);
     setPosition(null);
+    setCredit(null);
     setReceipts([]);
     setNotice({ tone: "info", text: "Session disconnected; the position remains on record for this vault" });
     await refresh(null);
@@ -732,7 +827,7 @@ export default function VaultPage() {
         setSession(null);
         setNotice({
           tone: "deny",
-          text: "This page's signing key was cleared (a reload ends it). Reconnect your vault — a new key is generated on this device, then authorize the draw again.",
+            text: "This tab's signing key is missing. Reconnect your vault to authorize the transition.",
         });
         return;
       }
@@ -749,9 +844,10 @@ export default function VaultPage() {
         nonce,
         signature,
         ...(txHex ? { txHex } : {}),
+        ...(action === "DRAW" && !position.loanTerms ? { loanPreset } : {}),
       });
     },
-    [session, position, customTxHex, run],
+    [session, position, customTxHex, run, loanPreset],
   );
 
   const handleDraw = () => {
@@ -765,19 +861,20 @@ export default function VaultPage() {
   };
 
   const handleRepay = () => {
-    if (!position || !position.debtUnits) return;
-    void submitSigned("/api/repay", "REPAY", position.debtUnits);
+    if (!position || !(position.totalDebtUnits ?? position.debtUnits)) return;
+    void submitSigned("/api/repay", "REPAY", position.totalDebtUnits ?? position.debtUnits);
   };
 
   const handlePartialRepay = () => {
-    if (!position || !position.debtUnits) return;
+    if (!position || !(position.totalDebtUnits ?? position.debtUnits)) return;
     const value = Number(repayAmount);
     if (!Number.isInteger(value) || value <= 0) {
       setNotice({ tone: "deny", text: "Partial repay amount must be a positive whole number of units (repaying 0 is refused)." });
       return;
     }
-    if (value > position.debtUnits) {
-      setNotice({ tone: "deny", text: `Partial repay of ${value} units exceeds the ${position.debtUnits}-unit debt; use Repay All.` });
+    const payoff = position.totalDebtUnits ?? position.debtUnits;
+    if (value > payoff) {
+      setNotice({ tone: "deny", text: `Partial repay of ${value} units exceeds the ${payoff}-unit obligation; use Repay All.` });
       return;
     }
     void submitSigned("/api/repay", "REPAY", value);
@@ -802,9 +899,10 @@ export default function VaultPage() {
   // N2: ceiling is max drawable at the health floor, not creditLimit - debt.
   const maxDrawable = position ? maxDrawableUnits(position, satsPerUnit) : 0;
   const pastProof = Boolean(position) && amountUnits > maxDrawable;
+  const obligationUnits = position ? (position.totalDebtUnits ?? position.debtUnits) : 0;
   const healthAfterBps =
-    position && position.debtUnits + amountUnits > 0
-      ? Math.round((position.collateralSats / ((position.debtUnits + amountUnits) * satsPerUnit)) * 10000)
+    position && obligationUnits + amountUnits > 0
+      ? Math.round((position.collateralSats / ((obligationUnits + amountUnits) * satsPerUnit)) * 10000)
       : null;
   const sliderMaxUnits = position
     ? Math.max(maxDrawable + 10, Math.ceil((maxDrawable * 1.25) / 10) * 10, amountUnits)
@@ -827,7 +925,7 @@ export default function VaultPage() {
             proofBasis == null))),
   );
   const progress = useMemo(
-    () => (position && position.creditLimitUnits > 0 ? Math.min(100, (position.debtUnits / position.creditLimitUnits) * 100) : 0),
+    () => (position && position.creditLimitUnits > 0 ? Math.min(100, ((position.totalDebtUnits ?? position.debtUnits) / position.creditLimitUnits) * 100) : 0),
     [position],
   );
 
@@ -879,12 +977,12 @@ export default function VaultPage() {
               {adapterMode === "live" ? "Live Signet Vault Terminal" : "Fixture Rehearsal Terminal"}
             </div>
             <h1 className="headline text-[clamp(2.1rem,5vw,3.2rem)]">
-              Taurus Credit <em>Terminal</em>
+              dbSTRC Credit <em>Terminal</em>
             </h1>
             <p className="text-sm text-[var(--text-muted)] font-light mt-2 max-w-xl">
               {isLive
-                ? "Authorize proof-gated credit transitions against a Taurus vault. Live transitions need an operator-signed txHex (Advanced box below)."
-                : "Rehearse proof-gated credit transitions in fixture mode — transitions are simulated, nothing is broadcast, and collateral may be modeled."}
+                ? "Issue BTC-backed dbSTRC credit against a TAURUS vault. Live transitions need an operator-signed txHex (Advanced box below). This is signet, operator-signed, and not an on-chain token mint."
+                : "Rehearse OP_FREEDOM Bounty #5: lock BTC, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default/timelock path. Fixture mode simulates transitions; collateral may be modeled."}
             </p>
           </div>
           {session ? (
@@ -916,7 +1014,7 @@ export default function VaultPage() {
               </div>
               <div>
                 <div className="text-xs font-mono font-medium text-[var(--gold)] flex items-center gap-2">
-                  <span>{isLive ? "PROOF-GATED CREDIT GATE · LIVE" : "FIXTURE REHEARSAL — SIMULATED TRANSITIONS"}</span>
+                  <span className="whitespace-normal">{isLive ? "PROOF-GATED CREDIT GATE · LIVE" : "FIXTURE REHEARSAL — SIMULATED TRANSITIONS"}</span>
                   <span className="text-[11px] px-1.5 py-0.5 rounded bg-[rgba(6,118,71,0.15)] text-[var(--proof)] border border-[rgba(6,118,71,0.3)]">
                     {isLive ? "LIVE" : "NO BROADCAST"}
                   </span>
@@ -928,7 +1026,7 @@ export default function VaultPage() {
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="banner-chip accent">
                 <span>MAX DRAWABLE:</span>
                 <strong>{position ? `${maxDrawable.toLocaleString()} UNITS` : "—"}</strong>
@@ -943,7 +1041,7 @@ export default function VaultPage() {
               </span>
               <span className="banner-chip">
                 <span>CHAIN:</span>
-                <strong>{tachiSnapshot ? tachiSnapshot.node.chainId : position ? "SIGNET (configured)" : "—"}</strong>
+                <strong>{tachiSnapshot ? tachiSnapshot.node.chainId : position ? "SIGNET" : "—"}</strong>
               </span>
             </div>
           </div>
@@ -1141,7 +1239,7 @@ export default function VaultPage() {
                   {connectError && <p className="text-xs font-mono text-[var(--danger)] break-words">{connectError}</p>}
                   <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
                     Connecting generates an ephemeral Schnorr keypair on this device. Every transition you authorize is signed with it;
-                    the private key never leaves your browser. By default it lives in memory only, so a reload ends the session.
+                    the private key never leaves your browser. A reload in this tab restores the key from session storage; closing the tab ends it unless you opt in to the encrypted remember-session.
                   </p>
                   <div className="space-y-2">
                     <label className="flex min-h-[44px] items-center gap-2.5 text-xs font-mono text-[var(--text-muted)] cursor-pointer">
@@ -1271,11 +1369,16 @@ export default function VaultPage() {
                   )}
                 </div>
                 <div className="metric-tile">
-                  <div className="text-xs font-mono text-[var(--text-dim)]">Debt Drawn</div>
+                  <div className="text-xs font-mono text-[var(--text-dim)]">dbSTRC obligation</div>
                   <div className="text-xl sm:text-2xl font-bold tracking-tight mt-1.5">
-                    {position ? position.debtUnits : "—"}{" "}
+                    {position ? (position.totalDebtUnits ?? position.debtUnits) : "—"}{" "}
                     <span className="text-xs font-mono text-[var(--text-muted)]">units</span>
                   </div>
+                  {position && (
+                    <div className="text-[11px] font-mono text-[var(--text-dim)] mt-1">
+                      principal {position.principalUnits ?? position.debtUnits} · interest {position.accruedInterestUnits ?? 0}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="mb-6">
@@ -1328,6 +1431,66 @@ export default function VaultPage() {
           </div>
         </div>
 
+        {position && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start mb-8">
+            <div className="lg:col-span-7 card p-5 sm:p-7">
+              <div className="flex items-center justify-between mb-5 gap-2">
+                <div className="text-xs font-mono uppercase tracking-widest text-[var(--text-dim)]">Proof of reserves &amp; loan health</div>
+                <span className={`status-tag ${position.state === "DEFAULTED" || position.state === "LIQUIDATING" ? "blocked" : "healthy"}`}>
+                  {position.state}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+                <div className="metric-tile">
+                  <div className="text-[11px] font-mono text-[var(--text-dim)]">Issued dbSTRC</div>
+                  <div className="text-lg font-bold mt-1">{credit?.reserves?.issuedCreditUnits ?? position.issuedCreditUnits ?? 0}</div>
+                </div>
+                <div className="metric-tile">
+                  <div className="text-[11px] font-mono text-[var(--text-dim)]">Reserve ratio</div>
+                  <div className="text-lg font-bold mt-1">{credit?.reserves ? `${(credit.reserves.reserveRatioBps / 100).toFixed(2)}%` : "—"}</div>
+                </div>
+                <div className="metric-tile">
+                  <div className="text-[11px] font-mono text-[var(--text-dim)]">LTV</div>
+                  <div className="text-lg font-bold mt-1">{credit?.reserves ? `${(credit.reserves.ltvBps / 100).toFixed(2)}%` : "—"}</div>
+                </div>
+                <div className="metric-tile">
+                  <div className="text-[11px] font-mono text-[var(--text-dim)]">Health</div>
+                  <div className="text-lg font-bold mt-1">{credit?.reserves ? `${(credit.reserves.healthBps / 100).toFixed(2)}%` : formatHealth(proof?.healthBps)}</div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)] text-xs font-mono">
+                <div>HAT/RIP proof: <strong>{proof?.source ?? "—"} · {proof?.verification ?? "—"}</strong></div>
+                <div>Payoff: <strong>{credit?.payoffUnits ?? obligationUnits} dbSTRC</strong></div>
+                <div>APR: <strong>{credit?.terms ? `${(credit.terms.interestRateBps / 100).toFixed(2)}%` : "set on first draw"}</strong></div>
+                <div>Maturity: <strong>{credit?.terms ? formatDate(credit.terms.maturityAt) : "—"}</strong></div>
+              </div>
+              {(position.state === "DEFAULTED" || position.state === "LIQUIDATING" || credit?.recourse) && (
+                <div className="mt-4 p-4 rounded-xl border border-[var(--danger)]/40 bg-[rgba(180,35,24,0.06)] text-xs font-mono leading-relaxed">
+                  <div className="font-semibold text-[var(--danger)] mb-2">Default / TAURUS timelock recourse</div>
+                  <div>Trigger: {credit?.recourse?.trigger ?? credit?.defaultTrigger ?? "—"} · claim {credit?.recourse?.claimUnits ?? "—"} units · penalty {credit?.recourse?.penaltyUnits ?? "—"} · settlement {credit?.recourse?.status ?? "—"}</div>
+                  <div className="mt-1">CSV timelock: {credit?.timelock?.csvBlocks ?? 1008} blocks · {credit?.timelock?.status ?? "LOCKED"}{credit?.timelock?.blocksRemaining != null ? ` · ~${credit.timelock.blocksRemaining} blocks remaining` : ""}</div>
+                  <p className="mt-2 text-[var(--text-muted)]">{credit?.timelock?.path}</p>
+                </div>
+              )}
+            </div>
+            <div className="lg:col-span-5 card p-5 sm:p-7">
+              <div className="text-xs font-mono uppercase tracking-widest text-[var(--text-dim)] mb-4">Repayment schedule</div>
+              {!credit?.schedule?.length ? (
+                <p className="text-xs font-mono text-[var(--text-dim)]">Draw dbSTRC credit to lock terms and generate the schedule.</p>
+              ) : (
+                <div className="space-y-2 max-h-[280px] overflow-y-auto">
+                  {credit.schedule.map((item) => (
+                    <div key={item.index} className="flex justify-between gap-3 text-xs font-mono border-b border-[var(--border-soft)] pb-2">
+                      <span>{item.kind} · {formatDate(item.dueAt)}</span>
+                      <span>{item.principalDueUnits}p + {item.interestDueUnits}i = {item.totalDueUnits}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Row 2: Covenant Credit Gate & Decision Receipts */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start mb-8">
           {/* Box 3: Covenant Credit Gate (7 cols) */}
@@ -1349,7 +1512,19 @@ export default function VaultPage() {
 
             <div className="grid md:grid-cols-2 gap-5 mb-6">
               <div>
-                <label htmlFor="draw-amount" className="block text-xs font-mono text-[var(--text-muted)] mb-2">Draw Amount (Credit Units)</label>
+                <label htmlFor="loan-preset" className="block text-xs font-mono text-[var(--text-muted)] mb-2">Loan terms</label>
+                <select
+                  id="loan-preset"
+                  className="vault-input mb-3"
+                  value={position?.loanTerms?.preset ?? loanPreset}
+                  disabled={!position || Boolean(position.loanTerms)}
+                  onChange={(e) => setLoanPreset(e.target.value)}
+                >
+                  <option value="short">30-day · 5.00% APR · bullet</option>
+                  <option value="standard">90-day · 8.00% APR · bullet</option>
+                  <option value="installment">180-day · 12.00% APR · monthly</option>
+                </select>
+                <label htmlFor="draw-amount" className="block text-xs font-mono text-[var(--text-muted)] mb-2">Issue dbSTRC (Credit Units)</label>
                 <div className="amount-input">
                   <input
                     id="draw-amount"
@@ -1462,15 +1637,15 @@ export default function VaultPage() {
                   Enter a draw amount in credit units.
                 </p>
               )}
-              <div className="flex flex-wrap gap-3">
-                <div className="amount-input flex-1 min-w-[150px]">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
+                <div className="amount-input w-full sm:flex-1 min-w-[150px]">
                   <input
                     aria-label="Partial repay amount in credit units"
                     inputMode="numeric"
                     value={repayAmount}
-                    disabled={!position?.debtUnits}
+                    disabled={!obligationUnits}
                     onChange={(e) => setRepayAmount(e.target.value.replace(/[^0-9]/g, ""))}
-                    placeholder={position?.debtUnits ? `Partial (of ${position.debtUnits})` : "Partial repay"}
+                    placeholder="Partial repay"
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && session) handlePartialRepay();
                     }}
@@ -1479,23 +1654,23 @@ export default function VaultPage() {
                 </div>
                 <button
                   onClick={handlePartialRepay}
-                  disabled={busy || !session || !position?.debtUnits || !repayAmount}
+                  disabled={busy || !session || !obligationUnits || !repayAmount}
                   className="btn-ghost py-3 px-4 rounded-lg text-xs font-mono text-center flex-1 min-w-[130px]"
                 >
                   Repay amount
                 </button>
                 <button
                   onClick={handleRepay}
-                  disabled={busy || !session || !position?.debtUnits}
+                  disabled={busy || !session || !obligationUnits}
                   className="btn-ghost py-3 px-4 rounded-lg text-xs font-mono text-center flex-1 min-w-[130px]"
                 >
-                  Repay All{position?.debtUnits ? ` (${position.debtUnits})` : ""}
+                  Repay All{obligationUnits ? ` (${obligationUnits})` : ""}
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-3">
                 <button
                   onClick={handleUnlock}
-                  disabled={busy || !session || position?.debtUnits !== 0 || position?.state === "EXITED"}
+                  disabled={busy || !session || obligationUnits !== 0 || position?.state === "EXITED"}
                   className="btn-ghost py-3 rounded-lg text-xs font-mono text-center"
                 >
                   Request Unlock

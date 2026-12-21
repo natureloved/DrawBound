@@ -321,6 +321,47 @@ export async function probeReadiness(options: { client?: LiveChainClient; vaultR
     }
   }
 
+  const oracleUrl = env.hatOracleUrl();
+  if (oracleUrl) {
+    let oracleOk = false;
+    let oracleDetail = "oracle probe failed";
+    try {
+      const token = env.oracleAuthToken();
+      const response = await fetch(`${oracleUrl}/health`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal: AbortSignal.timeout(3000),
+      });
+      oracleOk = response.ok;
+      oracleDetail = oracleOk
+        ? `oracle reachable at ${oracleUrl}`
+        : `oracle at ${oracleUrl} returned HTTP ${response.status}`;
+    } catch (error) {
+      oracleOk = false;
+      oracleDetail = `oracle at ${oracleUrl} is unreachable: ${error instanceof Error ? error.message : "request failed"}`;
+    }
+    checks.push(
+      check({
+        id: "oracle-reachable",
+        label: "Oracle proof source reachable",
+        ok: oracleOk,
+        blocking: true,
+        detail: oracleDetail,
+        fix: "start the HAT oracle (pnpm oracle) with the same HAT_ORACLE_AUTH_TOKEN and confirm HAT_ORACLE_URL",
+      }),
+    );
+  } else if (env.proofRelayPublicKeys().length > 0) {
+    checks.push(
+      check({
+        id: "oracle-reachable",
+        label: "Oracle proof source reachable",
+        ok: false,
+        blocking: true,
+        detail: "PROOF_RELAY_PUBLIC_KEYS is set but HAT_ORACLE_URL is missing, so no oracle can sign proofs",
+        fix: "set HAT_ORACLE_URL and run the oracle; do not set relay keys alone",
+      }),
+    );
+  }
+
   const blocking = checks.filter((entry) => entry.blocking && !entry.ok);
   return {
     ...report,

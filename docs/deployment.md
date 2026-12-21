@@ -35,6 +35,11 @@ Every variable is validated at boot (`src/lib/config/env.ts`); a malformed value
 | `PROOF_RELAY_PUBLIC_KEYS` | — | x-only hex, comma-separated; non-empty = STRICT signed-proof mode (enforced on connect refresh AND every draw) |
 | `REQUIRE_OWNERSHIP_PROOF` | `false` | refuse connecting P2TR vaults without a BIP-322 ownership proof bound to the vault (env binding, pinned record, or daemon record via `ownershipPublicKey`) |
 | `MIN_HEALTH_BPS` | `12500` | covenant minimum (125%) |
+| `DEFAULT_INTEREST_RATE_BPS` | `800` | default fixed APR when a draw does not pick a preset |
+| `DEFAULT_TERM_DAYS` | `90` | default maturity horizon |
+| `LIQUIDATION_HEALTH_BPS` | `11000` | default/liquidation health trigger |
+| `LIQUIDATION_PENALTY_BPS` | `500` | default penalty on outstanding principal |
+| `TAURUS_CSV_BLOCKS` | `1008` | displayed TAURUS unilateral-exit CSV window |
 | `CREDIT_UNIT_SATS` | `10` | collateral sats per credit unit |
 | `LENDER_XONLY_PUBKEY` | — | lender/treasury x-only key that must receive live REPAY principal; unset means live repayment fails closed (repay-to-self cannot extinguish debt) |
 | `MAX_TEST_SATS` | `5000` | collateral cap for seeded positions, and the ceiling on the obligation a live transition may commit |
@@ -58,7 +63,17 @@ docker run --rm -p 3000:3000 \
   drawbound
 ```
 
-The image uses the Next.js standalone output and runs as a non-root user. `DATA_DIR` defaults to `/app/.data`; persist it or state resets on container recreation. Liveness/readiness: `GET /api/health`.
+The image uses the Next.js standalone output and runs as a non-root user. `DATA_DIR` defaults to `/app/.data`; persist it or state resets on container recreation. Liveness/readiness: `GET /api/health`. The same image also ships the compiled HAT oracle (`node dist-oracle/scripts/hat-oracle.js`).
+
+### App + oracle together (live signet)
+
+Use Compose so SQLite sits on a volume and the oracle is reachable on the private network:
+
+```bash
+docker compose up --build
+```
+
+`docker-compose.yml` mounts `drawbound-data` at `/app/.data`, starts the oracle with `HAT_ORACLE_HOST=0.0.0.0`, and points the app at `http://oracle:3109`. Fixture mode remains the default; arm live mode only after a funded vault, lender key, and oracle pubkey are set. See `.env.example` and the going-live checklist below.
 
 ## CI
 
@@ -125,7 +140,7 @@ Before exposing DrawBound publicly:
 5. **TLS/edge**: terminate TLS at a reverse proxy; HSTS is already sent. Put an edge rate limiter in front for multi-region traffic. If the proxy rewrites `X-Forwarded-For`, set `TRUSTED_PROXY_HOPS` to its hop count — otherwise the header is ignored and anonymous clients share one bucket (session holders still get per-session buckets).
 6. **Observability**: structured logging sink, error tracking, and uptime alerts on `/api/health`; alert on `killSwitch` state changes.
 7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight. The recording table in docs/tachi-integration.md IS filled for signet draws and the collateral lock (2026-11-12/13, plus the 2026-11-30 x-only proof run); no live repay or live unlock has been recorded yet — those rows stay empty until an operator executes them deliberately.
-8. **Product economics**: the implemented model (BTC-denominated units via `CREDIT_UNIT_SATS`, single-operator treasury, zero interest, freeze-only risk policy) is recorded in [docs/credit-economics.md](credit-economics.md) together with the open decisions (price-oracle-denominated units, multi-lender pooling, proactive under-collateralization monitoring) that need sign-off before any real-value launch.
+8. **Product economics**: the implemented model (dbSTRC units via `CREDIT_UNIT_SATS`, fixed APR/term, simple ACT/365 interest, default + TAURUS CSV recourse) is recorded in [docs/credit-economics.md](credit-economics.md).
 
 ## Live execution runbook
 

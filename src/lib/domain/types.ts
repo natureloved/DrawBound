@@ -4,9 +4,61 @@ export type CreditState =
   | "CREDIT_OPEN"
   | "ACTIVE"
   | "FROZEN"
+  | "DEFAULTED"
+  | "LIQUIDATING"
   | "REPAID"
   | "UNLOCKABLE"
   | "EXITED";
+
+export type ScheduleKind = "BULLET" | "INSTALLMENT";
+export type DefaultTrigger = "MATURITY" | "HEALTH";
+export type RecourseStatus = "OPEN" | "SETTLED";
+export type TimelockStatus = "LOCKED" | "COUNTDOWN" | "AVAILABLE" | "EXITED";
+
+export interface LoanTerms {
+  preset: string;
+  interestRateBps: number;
+  termDays: number;
+  scheduleKind: ScheduleKind;
+  openedAt: string;
+  maturityAt: string;
+  dayCount: "ACT/365";
+  compounding: "simple";
+}
+
+export interface RepaymentScheduleItem {
+  index: number;
+  kind: "INTEREST_CHECKPOINT" | "MATURITY" | "INSTALLMENT";
+  dueAt: string;
+  principalDueUnits: number;
+  interestDueUnits: number;
+  totalDueUnits: number;
+  status: "SCHEDULED" | "DUE" | "PAID";
+}
+
+export interface TimelockView {
+  csvBlocks: number;
+  startedAt?: string;
+  availableAt?: string;
+  blocksRemaining?: number;
+  status: TimelockStatus;
+  path: string;
+}
+
+export interface LenderRecourse {
+  trigger: DefaultTrigger;
+  triggeredAt: string;
+  claimUnits: number;
+  penaltyUnits: number;
+  settledUnits: number;
+  status: RecourseStatus;
+  penaltyWaived?: boolean;
+  timelock: {
+    csvBlocks: number;
+    startedAt: string;
+    availableAt: string;
+  };
+}
 
 export type ExitStatus = "UNKNOWN" | "LOCKED" | "COUNTDOWN" | "AVAILABLE" | "EXITED";
 export type ProofVerification = "VERIFIED" | "INVALID" | "UNVERIFIED";
@@ -40,7 +92,24 @@ export interface CreditPosition {
   id: string;
   vaultRef: string;
   collateralSats: number;
+  /**
+   * Total outstanding obligation in dbSTRC credit units: principal + accrued
+   * interest. Health, remaining capacity, and payoff all use this figure.
+   */
   debtUnits: number;
+  /** Drawn principal still outstanding, in dbSTRC units. */
+  principalUnits?: number;
+  /** Unpaid simple interest accrued since lastAccrualAt, in dbSTRC units. */
+  accruedInterestUnits?: number;
+  /** principalUnits + accruedInterestUnits; kept equal to debtUnits. */
+  totalDebtUnits?: number;
+  /** Cumulative dbSTRC units issued by draws on this position. */
+  issuedCreditUnits?: number;
+  /** Ledger ticker; DrawBound issues dbSTRC units, not an on-chain token. */
+  creditUnit?: "dbSTRC";
+  loanTerms?: LoanTerms;
+  lastAccrualAt?: string;
+  recourse?: LenderRecourse;
   creditLimitUnits: number;
   minHealthBps: number;
   state: CreditState;
@@ -65,7 +134,8 @@ export interface CreditPosition {
   demo?: boolean;
 }
 
-export type Action = "DRAW" | "REPAY" | "UNLOCK";
+export type SignedAction = "DRAW" | "REPAY" | "UNLOCK";
+export type Action = SignedAction | "DEFAULT";
 
 export interface DecisionReceipt {
   id: string;

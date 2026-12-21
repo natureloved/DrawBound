@@ -73,20 +73,30 @@ export function maxDebtUnitsForHealth(
  * This is the number a UI should present as the draw ceiling; the raw
  * credit limit overstates it whenever minHealthBps > 10000.
  */
-export function maxDrawUnits(
-  position: Pick<CreditPosition, "collateralSats" | "creditLimitUnits" | "debtUnits" | "minHealthBps">,
+export function obligationUnits(
+  position: Pick<CreditPosition, "debtUnits"> & { totalDebtUnits?: number },
 ): number {
+  return Number.isInteger(position.totalDebtUnits) ? position.totalDebtUnits! : position.debtUnits;
+}
+
+export function maxDrawUnits(
+  position: Pick<CreditPosition, "collateralSats" | "creditLimitUnits" | "debtUnits" | "minHealthBps"> & {
+    totalDebtUnits?: number;
+    state?: CreditPosition["state"];
+  },
+): number {
+  if (position.state === "DEFAULTED" || position.state === "LIQUIDATING" || position.state === "EXITED") return 0;
   const effectiveCreditLimit = position.creditLimitUnits || calculateCreditLimit(position.collateralSats);
   const ceiling = Math.min(effectiveCreditLimit, maxDebtUnitsForHealth(position));
-  return Math.max(0, ceiling - position.debtUnits);
+  return Math.max(0, ceiling - obligationUnits(position));
 }
 
 /** Projected health (bps) if `requestedAmount` were drawn on top of current debt. */
 export function postDrawHealthBps(
-  position: Pick<CreditPosition, "collateralSats" | "debtUnits">,
+  position: Pick<CreditPosition, "collateralSats" | "debtUnits"> & { totalDebtUnits?: number },
   requestedAmount: number,
 ): number {
-  const postDebtUnits = position.debtUnits + requestedAmount;
+  const postDebtUnits = obligationUnits(position) + requestedAmount;
   if (postDebtUnits <= 0) return Number.POSITIVE_INFINITY;
   const obligationSats = postDebtUnits * collateralSatsPerUnit();
   if (obligationSats <= 0 || position.collateralSats <= 0) return 0;
@@ -139,7 +149,8 @@ export function evaluateDraw({
   }
 
   const effectiveCreditLimit = position.creditLimitUnits || calculateCreditLimit(position.collateralSats);
-  if (position.debtUnits + requestedAmount > effectiveCreditLimit) {
+  const outstanding = obligationUnits(position);
+  if (outstanding + requestedAmount > effectiveCreditLimit) {
     return deny("Requested amount exceeds credit limit");
   }
 
@@ -173,13 +184,13 @@ export function evaluateDraw({
   // post-draw health to clear the floor too. At zero debt the proof ratio
   // is capped and carries no collateral information; the position-based
   // cap above is the binding check there.
-  if (position.debtUnits > 0) {
+  if (outstanding > 0) {
     // Integer comparison with +1 bp tolerance: attested health is floored,
     // so a draw landing exactly on the floor (16666 bps at 300 units debt,
     // 12500 after drawing 100) must not fail on rounding alone.
-    const scaledNumerator = BigInt(Math.floor(proof.healthBps) + 1) * BigInt(position.debtUnits);
+    const scaledNumerator = BigInt(Math.floor(proof.healthBps) + 1) * BigInt(outstanding);
     const floorNumerator =
-      BigInt(position.minHealthBps) * BigInt(position.debtUnits + requestedAmount);
+      BigInt(position.minHealthBps) * BigInt(outstanding + requestedAmount);
     if (scaledNumerator <= floorNumerator) {
       return deny("Post-draw loan health is below covenant threshold");
     }

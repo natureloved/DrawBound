@@ -1,0 +1,40 @@
+services:
+  oracle:
+    build: .
+    command: ["node", "dist-oracle/scripts/hat-oracle.js"]
+    environment:
+      NODE_ENV: production
+      HAT_ORACLE_HOST: "0.0.0.0"
+      HAT_ORACLE_PORT: "3109"
+      HAT_ORACLE_AUTH_TOKEN: ${HAT_ORACLE_AUTH_TOKEN:-replace-with-openssl-rand-hex-32-token}
+      ORACLE_PRIVATE_KEY: ${ORACLE_PRIVATE_KEY:-}
+      TACHI_NETWORK: signet
+    expose:
+      - "3109"
+    restart: unless-stopped
+
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - drawbound-data:/app/.data
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /app/.data
+      DB_BACKEND: sqlite
+      KILL_SWITCH: "true"
+      LIVE_TACHI_ENABLED: "false"
+      PROOF_MODE: fixture
+      TACHI_NETWORK: signet
+      HAT_ORACLE_URL: http://oracle:3109
+      HAT_ORACLE_AUTH_TOKEN: ${HAT_ORACLE_AUTH_TOKEN:-replace-with-openssl-rand-hex-32-token}
+      PROOF_RELAY_PUBLIC_KEYS: ${PROOF_RELAY_PUBLIC_KEYS:-}
+      SESSION_SECRET: ${SESSION_SECRET:-replace-with-openssl-rand-hex-32-secret}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-replace-with-openssl-rand-hex-32-admin}
+    depends_on:
+      - oracle
+    restart: unless-stopped
+
+volumes:
+  drawbound-data:

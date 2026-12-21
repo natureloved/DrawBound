@@ -65,6 +65,12 @@ export function isHex(value: string, expectedBytes?: number): boolean {
   return expectedBytes === undefined || value.length === expectedBytes * 2;
 }
 
+/** Rebuild a session keypair from a stored private key (tab-scoped reload restore). */
+export function sessionKeypairFromPrivate(privateKeyHex: string): { privateKey: string; publicKey: string } {
+  if (!isHex(privateKeyHex, 32)) throw new Error("Session private key must be 32-byte hex");
+  return { privateKey: privateKeyHex.toLowerCase(), publicKey: bytesToHex(schnorr.getPublicKey(hexToBytes(privateKeyHex))) };
+}
+
 /** Generate an ephemeral session keypair (x-only public key, hex encoded). */
 export function generateSessionKeypair(): { privateKey: string; publicKey: string } {
   const privateKey = new Uint8Array(32);

@@ -20,6 +20,8 @@ import { isHex } from "@/lib/wallet/canonical";
 import { canonicalVaultRef, isMixedCaseBech32 } from "@/lib/wallet/address";
 import { demoPositionId, isDemoVault } from "@/lib/demo";
 import { env } from "@/lib/config/env";
+import { observeAndPresent } from "@/lib/credit-observe";
+import { protocolNow } from "@/lib/domain/clock";
 
 export const dynamic = "force-dynamic";
 
@@ -208,7 +210,7 @@ async function postHandler(request: Request) {
       vaultRef,
       positionId,
       network: env.network(),
-      debtUnits: existing?.debtUnits ?? 0,
+      debtUnits: existing?.totalDebtUnits ?? existing?.debtUnits ?? 0,
       collateralSats: modeledCollateral,
     });
   } catch (error) {
@@ -335,6 +337,7 @@ async function postHandler(request: Request) {
         ownershipVerified,
         ownershipAddress: ownershipBound ? ownershipAddress : undefined,
       });
+      const presented = await observeAndPresent(position, protocolNow());
       return NextResponse.json(
         {
           ok: true,
@@ -349,7 +352,8 @@ async function postHandler(request: Request) {
           // Modeled collateral is labeled modeled even when the chain read
           // itself succeeded (it confirmed zero locked sats).
           proofBasis: collateralBasis === "modeled" ? "modeled-collateral" : collateralBasis,
-          position,
+          position: presented.position,
+          credit: presented.credit,
           sessionToken: session.token,
           sessionExpiresAt: new Date(session.expiresAt).toISOString(),
         },

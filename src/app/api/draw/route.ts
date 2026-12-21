@@ -4,6 +4,9 @@ import { assertPositionInvariants } from "@/lib/domain/invariants";
 import { createReceipt, createReceiptId } from "@/lib/receipts/create";
 import { getTachiAdapter, isLiveMode } from "@/lib/tachi";
 import { calculateCreditLimit } from "@/lib/domain/covenant";
+import { applyDrawIssuance, parseLoanTerms, presentCredit } from "@/lib/domain/credit";
+import { protocolNow } from "@/lib/domain/clock";
+import { preparePosition } from "@/lib/credit-observe";
 import { deriveHealthProof } from "@/lib/proofs/derive";
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
@@ -95,11 +98,11 @@ async function postHandler(request: Request) {
           await savePosition({ ...atJournal, state: previousReceipt.previousState });
         }
       } else {
+        const issued = applyDrawIssuance(atJournal, amount, protocolNow(), atJournal.loanTerms);
         const next = {
-          ...atJournal,
+          ...issued,
           // The session that created the debt is the restore credential.
           restoreKeyHash: restoreKeyHashFor(auth.value.session.publicKey),
-          debtUnits: atJournal.debtUnits + amount,
           state: "ACTIVE" as const,
           exitStatus: "LOCKED" as const,
           drawCount: atJournal.drawCount + 1,
@@ -144,7 +147,7 @@ async function postHandler(request: Request) {
     // RE-READ inside the lock: `before` was resolved before any concurrent
     // request on this position could mutate it, so its nonce and debt are a
     // stale snapshot and must not gate the decision.
-    let current = (await getPosition(before.id)) ?? before;
+    let current = preparePosition((await getPosition(before.id)) ?? before, protocolNow());
 
     const stale = nonceConflict(nonce, current.nonce);
     if (stale) return stale;
@@ -156,9 +159,13 @@ async function postHandler(request: Request) {
      * rejected draw cannot move UNLOCKABLE/EMPTY/FROZEN positions around.
      */
     const deny = async (reason: string, proof?: LoanHealthProof, resultingState?: CreditPosition["state"]) => {
+      const preserved =
+        current.state === "EXITED" || current.state === "DEFAULTED" || current.state === "LIQUIDATING"
+          ? current.state
+          : undefined;
       const next: CreditPosition = {
         ...current,
-        state: resultingState ?? (current.state === "EXITED" ? "EXITED" : "FROZEN"),
+        state: resultingState ?? preserved ?? "FROZEN",
       };
       await savePosition(next);
       if (proof) await setProof(current.id, proof);
@@ -212,7 +219,7 @@ async function postHandler(request: Request) {
               vaultRef: current.vaultRef,
               positionId: current.id,
               network: env.network(),
-              debtUnits: current.debtUnits,
+              debtUnits: current.totalDebtUnits ?? current.debtUnits,
               collateralSats: current.collateralSats,
             })
           : deriveHealthProof(current);
@@ -234,10 +241,26 @@ async function postHandler(request: Request) {
     // Compute and assert the post-draw position BEFORE broadcast. Asserting
     // after the daemon commits would strand a real chain transition with
     // no ledger entry, receipt, or journal record.
+    let terms = current.loanTerms;
+    if (!terms) {
+      try {
+        terms = parseLoanTerms(
+          {
+            preset: typeof body.loanPreset === "string" ? body.loanPreset : undefined,
+            interestRateBps: typeof body.interestRateBps === "number" ? body.interestRateBps : undefined,
+            termDays: typeof body.termDays === "number" ? body.termDays : undefined,
+            scheduleKind: typeof body.scheduleKind === "string" ? body.scheduleKind : undefined,
+          },
+          protocolNow(),
+        );
+      } catch (error) {
+        return deny(error instanceof Error ? error.message : "Invalid loan terms");
+      }
+    }
+    const issued = applyDrawIssuance(current, amount, protocolNow(), terms);
     const next = {
-      ...current,
+      ...issued,
       restoreKeyHash: restoreKeyHashFor(auth.value.session.publicKey),
-      debtUnits: current.debtUnits + amount,
       state: "ACTIVE" as const,
       exitStatus: "LOCKED" as const,
       drawCount: current.drawCount + 1,
@@ -320,10 +343,12 @@ async function postHandler(request: Request) {
     // the receipt documenting it can never disagree.
     await commitTransition(next, receipt, outcome.journalId);
     await rememberProcessedDraw(fingerprint, receipt);
+    const presented = presentCredit(next, protocolNow());
     return NextResponse.json({
       decision: "ALLOW",
       receipt,
-      position: next,
+      position: presented.position,
+      credit: presented.credit,
       // Live-execution metadata: the daemon hash, the epoch it committed in, and
       // whether the daemon confirmed it at all.
       ...(isLiveMode() ? { transition } : {}),
