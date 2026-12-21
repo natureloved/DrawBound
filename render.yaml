@@ -1,0 +1,55 @@
+# Render Blueprint: one free Docker web service.
+# The image CMD starts the Next.js app; ENABLE_EMBEDDED_ORACLE=true also
+# starts the private HAT/RIP oracle on loopback inside the same container.
+# Operator/chain secrets are prompted in the dashboard (sync: false).
+services:
+  - type: web
+    name: drawbound
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENABLE_EMBEDDED_ORACLE
+        value: "true"
+      - key: HAT_ORACLE_HOST
+        value: 127.0.0.1
+      - key: HAT_ORACLE_PORT
+        value: "3109"
+      - key: HAT_ORACLE_URL
+        value: http://127.0.0.1:3109
+      - key: DB_BACKEND
+        value: sqlite
+      - key: DATA_DIR
+        value: /app/.data
+      - key: TACHI_NETWORK
+        value: signet
+      - key: APP_MODE
+        value: live
+      - key: PROOF_MODE
+        value: live
+      - key: LIVE_TACHI_ENABLED
+        value: "true"
+      - key: KILL_SWITCH
+        value: "false"
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      # Render generateValue writes a base64-encoded 256-bit secret (44 chars),
+      # which clears the 32-character minimums in src/lib/config/env.ts.
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: HAT_ORACLE_AUTH_TOKEN
+        generateValue: true
+      - key: ORACLE_PRIVATE_KEY
+        sync: false
+      - key: PROOF_RELAY_PUBLIC_KEYS
+        sync: false
+      - key: LENDER_XONLY_PUBKEY
+        sync: false
+      - key: TACHI_VAULT_REF
+        sync: false
+      - key: ALLOWED_VAULT_REFS
+        sync: false
