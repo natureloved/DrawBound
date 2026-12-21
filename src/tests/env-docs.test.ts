@@ -43,6 +43,8 @@ const CODE_CORPUS = [
   "next.config.ts",
   "Dockerfile",
   "fly.toml",
+  "docker-compose.yml",
+  "render.yaml",
 ]
   .filter((file) => existsSync(path.join(ROOT, file)) && statSync(path.join(ROOT, file)).isFile())
   .map((file) => read(file))
@@ -95,7 +97,7 @@ describe("environment documentation drift", () => {
   });
 
   it("ships safe live defaults in the deployment template", () => {
-    // fly.toml is the repo's only deploy template; its pinned values must be the
+    // fly.toml is the safe public deploy template; its pinned values must be the
     // locked side, so a `fly deploy` of an unconfigured app can never arm a broadcast.
     const fly = read("fly.toml");
     expect(fly).toMatch(/LIVE_TACHI_ENABLED\s*=\s*"false"/);

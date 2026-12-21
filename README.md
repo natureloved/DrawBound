@@ -155,6 +155,12 @@ Two interchangeable backends behind one `StorageBackend` interface, chosen with 
 
 All writes are awaited before a decision is returned, write errors surface as failures rather than successful decisions, and every live broadcast is preceded by a durable write-ahead journal entry plus an atomic seen-transaction claim: a crash between broadcast and local commit freezes the position for reconciliation on the next load instead of allowing a second broadcast. The public Vercel deployment is ephemeral — positions, receipts and sessions live in per-container memory and can reset or disagree between requests; run the Docker image or Fly with a volume (and `DB_BACKEND=sqlite`) for a durable demo. See [docs/deployment.md](docs/deployment.md) for Docker, CI, environment reference, and the production hardening checklist; [docs/credit-economics.md](docs/credit-economics.md) records the credit-model decisions (dbSTRC units, fixed APR/term, interest accrual, default and TAURUS timelock recourse).
 
+### Render Free (single container)
+
+`render.yaml` deploys one free Docker web service. `ENABLE_EMBEDDED_ORACLE=true` makes `scripts/start-container.mjs` start the compiled oracle on `127.0.0.1:3109`, wait for `/health`, then start Next.js on Render's dynamic `PORT`. Docker Compose and Fly stay on the default path (`ENABLE_EMBEDDED_ORACLE` unset): Compose still runs the oracle as its own service, and Fly still runs the app against a mounted volume.
+
+Render generates `SESSION_SECRET`, `ADMIN_TOKEN`, and `HAT_ORACLE_AUTH_TOKEN` (44-character base64 values; `env.ts` requires 32+). Set the dashboard secrets `ORACLE_PRIVATE_KEY`, `PROOF_RELAY_PUBLIC_KEYS` (the oracle x-only pubkey), `LENDER_XONLY_PUBKEY`, `TACHI_VAULT_REF`, and `ALLOWED_VAULT_REFS` before the live process can boot. SQLite lives at `/app/.data` on Render Free's ephemeral disk, so positions, receipts, and sessions reset when the instance sleeps or redeploys. Signet vault state, locked VTXOs, and broadcast transactions remain on-chain.
+
 ## Documentation
 
 - [docs/deployment.md](docs/deployment.md) — configuration, Docker, CI, production checklist

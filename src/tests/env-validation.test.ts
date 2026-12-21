@@ -64,4 +64,15 @@ describe("environment validation", () => {
     expect(() => validateEnv(env({ TACHI_BASE_URL: "not-a-url" }))).toThrow(/Invalid environment configuration/);
     expect(validateEnv(env({ TACHI_BASE_URL: "" })).TACHI_BASE_URL).toBe("");
   });
+
+  it("accepts Render generateValue secrets (base64-encoded 256-bit, 44 chars)", () => {
+    // Render docs: generateValue writes a value like this 44-char example.
+    const renderSecret = "B0jrphAPOY7pg92AN0c9MN4yecczLMdwnx4OkA1KFUk=";
+    expect(renderSecret.length).toBeGreaterThanOrEqual(32);
+    const parsed = validateEnv(
+      env({ SESSION_SECRET: renderSecret, HAT_ORACLE_AUTH_TOKEN: renderSecret }),
+    );
+    expect(parsed.SESSION_SECRET).toBe(renderSecret);
+    expect(parsed.HAT_ORACLE_AUTH_TOKEN).toBe(renderSecret);
+  });
 });

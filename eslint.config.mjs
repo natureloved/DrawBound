@@ -5,6 +5,7 @@ const config = [
   {
     ignores: [
       ".next/**",
+      "dist-oracle/**",
       "node_modules/**",
       ".data/**",
       "coverage/**",
