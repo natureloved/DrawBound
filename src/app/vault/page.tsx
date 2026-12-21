@@ -1,7 +1,7 @@
 import { VaultTerminal } from "./vault-terminal";
-import { readRuntimeLiveMode } from "@/lib/runtime-mode";
+import { readVaultConnectConfig } from "@/lib/runtime-mode";
 
 export default async function VaultPage() {
-  const live = await readRuntimeLiveMode();
-  return <VaultTerminal initialLive={live} />;
+  const { live, liveVaultRef } = await readVaultConnectConfig();
+  return <VaultTerminal initialLive={live} liveVaultRef={liveVaultRef} />;
 }

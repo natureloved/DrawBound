@@ -10,6 +10,12 @@ import { generateSessionKeypair, sessionKeypairFromPrivate, signCanonical } from
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
 import { LogoMark } from "@/components/logo-mark";
 import { ProofSlider } from "@/components/proof-slider";
+import {
+  initialVaultInput,
+  noticeAfterLivePreset,
+  showConnectedFixtureDemoSwitch,
+  VaultConnectPresets,
+} from "./connect-presets";
 
 /**
  * Vault terminal: self-custodial session flow.
@@ -281,7 +287,7 @@ const formatDate = (value?: string) =>
 
 const formatHealth = (bps?: number) => (bps == null ? "-" : `${(bps / 100).toFixed(2)}%`);
 
-export function VaultTerminal({ initialLive }: { initialLive: boolean }) {
+export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: boolean; liveVaultRef?: string }) {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [position, setPosition] = useState<PositionView | null>(null);
   const [receipts, setReceipts] = useState<DecisionReceipt[]>([]);
@@ -293,7 +299,7 @@ export function VaultTerminal({ initialLive }: { initialLive: boolean }) {
   const [tachiReadiness, setTachiReadiness] = useState<ReadinessView | null>(null);
   const [tachiBusy, setTachiBusy] = useState(false);
   const [tachiError, setTachiError] = useState<string | null>(null);
-  const [vaultInput, setVaultInput] = useState("");
+  const [vaultInput, setVaultInput] = useState(() => initialVaultInput({ isLive: initialLive, liveVaultRef }));
   const [connecting, setConnecting] = useState(false);
   const [generatingVault, setGeneratingVault] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -1144,13 +1150,15 @@ export function VaultTerminal({ initialLive }: { initialLive: boolean }) {
                   <button onClick={disconnect} className="btn-ghost w-full py-3 rounded-lg text-xs font-mono mt-2">
                     Disconnect Session
                   </button>
-                  <button
-                    onClick={handleFreshVault}
-                    disabled={generatingVault}
-                    className="w-full py-2.5 rounded-lg text-xs font-mono mt-1.5 border border-[var(--border)] hover:border-[var(--gold)] text-[var(--gold)] bg-[rgba(11,61,46,0.05)] hover:bg-[rgba(11,61,46,0.12)] transition-colors"
-                  >
-                    {generatingVault ? "Generating..." : "⚡ Switch to Fresh Demo Vault"}
-                  </button>
+                  {showConnectedFixtureDemoSwitch(isLive) && (
+                    <button
+                      onClick={handleFreshVault}
+                      disabled={generatingVault}
+                      className="w-full py-2.5 rounded-lg text-xs font-mono mt-1.5 border border-[var(--border)] hover:border-[var(--gold)] text-[var(--gold)] bg-[rgba(11,61,46,0.05)] hover:bg-[rgba(11,61,46,0.12)] transition-colors"
+                    >
+                      {generatingVault ? "Generating..." : "⚡ Switch to Fresh Demo Vault"}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -1192,33 +1200,31 @@ export function VaultTerminal({ initialLive }: { initialLive: boolean }) {
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <label className="block text-xs font-mono text-[var(--text-muted)]">Taurus Vault Reference (P2TR)</label>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleFreshVault}
-                        disabled={generatingVault || connecting}
-                        className="text-[var(--gold)] text-xs font-mono border border-[var(--gold)]/40 hover:border-[var(--gold)] px-2.5 py-1.5 rounded bg-[rgba(11,61,46,0.08)] hover:bg-[rgba(11,61,46,0.18)] transition-all font-medium"
-                        title="Generate a unique isolated P2TR demo vault for testing"
-                      >
-                        {generatingVault ? "Generating..." : "⚡ Fresh Demo Vault"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
+                      <VaultConnectPresets
+                        isLive={isLive}
+                        liveVaultRef={liveVaultRef}
+                        generating={generatingVault}
+                        connecting={connecting}
+                        onFreshVault={() => {
+                          void handleFreshVault();
+                        }}
+                        onDemoVault={() => {
                           setVaultInput(DEMO_VAULT);
                           void connect(DEMO_VAULT);
                         }}
-                        disabled={connecting}
-                        className="text-[var(--text-muted)] hover:text-[var(--text)] text-xs font-mono border border-[var(--border)] px-2.5 py-1.5 rounded bg-[var(--surface-2)] hover:border-[var(--border-strong)] transition-colors"
-                      >
-                        Demo (your own position)
-                      </button>
+                        onLoadLive={(preset) => {
+                          setVaultInput(preset.vaultInput);
+                          setConnectError(preset.connectError);
+                          setNotice((current) => noticeAfterLivePreset(current));
+                        }}
+                      />
                     </div>
                   </div>
                   <input
                     className="vault-input"
                     value={vaultInput}
                     onChange={(e) => setVaultInput(e.target.value)}
-                    placeholder={DEMO_VAULT}
+                    placeholder={isLive ? liveVaultRef || "Signet P2TR vault address" : DEMO_VAULT}
                     inputMode="text"
                     autoCapitalize="off"
                     autoCorrect="off"
