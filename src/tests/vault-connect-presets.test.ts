@@ -1,0 +1,178 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  FRESH_DEMO_LABEL,
+  initialVaultInput,
+  LIVE_VAULT_PRESET_LABEL,
+  liveVaultPreset,
+  noticeAfterLivePreset,
+  OWN_POSITION_DEMO_LABEL,
+  showConnectedFixtureDemoSwitch,
+  VaultConnectPresets,
+} from "@/app/vault/connect-presets";
+import { publicLiveVaultRef } from "@/lib/public-live-vault";
+
+const SIGNET = "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3";
+const OTHER_SIGNET = "tb1pg9pp730v2mjw6833kgvmkmn7l35whpyzaxsljzyn537cjyyn3j8qtw7lsv";
+const MAINNET = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0";
+const REGTEST = "bcrt1pqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqm3usuw";
+const PRIVATE_KEY = "11".repeat(32);
+const BEARER = "oracle-bearer-token-must-not-reach-the-browser-ever";
+
+const env = (over: Record<string, string | undefined>): NodeJS.ProcessEnv => over as NodeJS.ProcessEnv;
+
+function renderPresets(props: {
+  isLive: boolean;
+  liveVaultRef?: string;
+  generating?: boolean;
+  connecting?: boolean;
+  onLoadLive?: (preset: { vaultInput: string; connectError: null }) => void;
+}) {
+  return renderToStaticMarkup(
+    createElement(VaultConnectPresets, {
+      isLive: props.isLive,
+      liveVaultRef: props.liveVaultRef,
+      generating: props.generating ?? false,
+      connecting: props.connecting ?? false,
+      onFreshVault: () => {},
+      onDemoVault: () => {},
+      onLoadLive: props.onLoadLive ?? (() => {}),
+    }),
+  );
+}
+
+describe("public live vault reference", () => {
+  it("reads TACHI_VAULT_REF and canonicalizes a public P2TR address", () => {
+    expect(publicLiveVaultRef(env({ TACHI_VAULT_REF: `  ${SIGNET.toUpperCase()}  `, ALLOWED_VAULT_REFS: OTHER_SIGNET }))).toBe(SIGNET);
+  });
+
+  it("falls back to the first ALLOWED_VAULT_REFS entry when TACHI_VAULT_REF is unset", () => {
+    expect(publicLiveVaultRef(env({ ALLOWED_VAULT_REFS: ` , ${OTHER_SIGNET}, ${SIGNET}` }))).toBe(OTHER_SIGNET);
+    expect(publicLiveVaultRef(env({ TACHI_VAULT_REF: "   ", ALLOWED_VAULT_REFS: SIGNET }))).toBe(SIGNET);
+  });
+
+  it("does not skip an invalid first allowlist entry", () => {
+    expect(publicLiveVaultRef(env({ ALLOWED_VAULT_REFS: `${PRIVATE_KEY}, ${SIGNET}` }))).toBeUndefined();
+  });
+
+  it("does not fall back when TACHI_VAULT_REF is set to a non-address", () => {
+    expect(publicLiveVaultRef(env({ TACHI_VAULT_REF: PRIVATE_KEY, ALLOWED_VAULT_REFS: SIGNET }))).toBeUndefined();
+    expect(publicLiveVaultRef(env({ TACHI_VAULT_REF: "vault:taurus:signet:drawbound-demo", ALLOWED_VAULT_REFS: SIGNET }))).toBeUndefined();
+  });
+
+  it("returns nothing when both vault settings are empty", () => {
+    expect(publicLiveVaultRef(env({}))).toBeUndefined();
+    expect(publicLiveVaultRef(env({ TACHI_VAULT_REF: "", ALLOWED_VAULT_REFS: " , " }))).toBeUndefined();
+  });
+
+  it("keeps the address on the configured network", () => {
+    expect(publicLiveVaultRef(env({ TACHI_VAULT_REF: MAINNET }))).toBeUndefined();
+    expect(publicLiveVaultRef(env({ TACHI_NETWORK: "mainnet", TACHI_VAULT_REF: MAINNET }))).toBe(MAINNET);
+    expect(publicLiveVaultRef(env({ TACHI_NETWORK: "regtest", TACHI_VAULT_REF: REGTEST }))).toBe(REGTEST);
+    expect(publicLiveVaultRef(env({ TACHI_NETWORK: "mainnet", ALLOWED_VAULT_REFS: SIGNET }))).toBeUndefined();
+  });
+
+  it("never returns private keys or secret tokens", () => {
+    const source = env({
+      TACHI_VAULT_REF: SIGNET,
+      ALLOWED_VAULT_REFS: OTHER_SIGNET,
+      SESSION_SECRET: PRIVATE_KEY,
+      ADMIN_TOKEN: BEARER,
+      HAT_ORACLE_AUTH_TOKEN: BEARER,
+      ORACLE_PRIVATE_KEY: PRIVATE_KEY,
+    });
+    const ref = publicLiveVaultRef(source);
+    expect(ref).toBe(SIGNET);
+    const serialized = JSON.stringify(ref);
+    for (const secret of [PRIVATE_KEY, BEARER]) {
+      expect(serialized.includes(secret)).toBe(false);
+    }
+  });
+});
+
+describe("vault connect presets", () => {
+  it("pre-fills an empty live input and leaves a typed value alone", () => {
+    expect(initialVaultInput({ isLive: true, liveVaultRef: SIGNET })).toBe(SIGNET);
+    expect(initialVaultInput({ isLive: true, liveVaultRef: SIGNET, current: "" })).toBe(SIGNET);
+    expect(initialVaultInput({ isLive: true, liveVaultRef: SIGNET, current: "  tb1p-typed  " })).toBe("  tb1p-typed  ");
+    expect(initialVaultInput({ isLive: true })).toBe("");
+  });
+
+  it("leaves the fixture input empty even when a live address is configured", () => {
+    expect(initialVaultInput({ isLive: false, liveVaultRef: SIGNET })).toBe("");
+    expect(initialVaultInput({ isLive: false, liveVaultRef: SIGNET, current: "typed" })).toBe("typed");
+  });
+
+  it("loads the live address and clears the prior connect error", () => {
+    const prior = "Vault is not in ALLOWED_VAULT_REFS; refusing connection";
+    const next = liveVaultPreset(SIGNET);
+    expect(next).toEqual({ vaultInput: SIGNET, connectError: null });
+    expect(next.connectError).not.toBe(prior);
+    const denial = { tone: "deny" as const, text: prior };
+    expect(noticeAfterLivePreset(denial)).toBeNull();
+    expect(noticeAfterLivePreset({ tone: "allow", text: "Connected" })).toEqual({ tone: "allow", text: "Connected" });
+    expect(noticeAfterLivePreset(null)).toBeNull();
+  });
+
+  it("shows Load Live Signet Vault in live mode and hides the fixture demos", () => {
+    const html = renderPresets({ isLive: true, liveVaultRef: SIGNET });
+    expect(html).toContain(LIVE_VAULT_PRESET_LABEL);
+    expect(html).not.toContain("Fresh Demo Vault");
+    expect(html).not.toContain(OWN_POSITION_DEMO_LABEL);
+    expect(renderPresets({ isLive: true })).toBe("");
+  });
+
+  it("keeps both fixture demo buttons when live mode is off", () => {
+    const html = renderPresets({ isLive: false, liveVaultRef: SIGNET });
+    expect(html).toContain(FRESH_DEMO_LABEL);
+    expect(html).toContain(OWN_POSITION_DEMO_LABEL);
+    expect(html).not.toContain(LIVE_VAULT_PRESET_LABEL);
+    expect(renderPresets({ isLive: false, generating: true })).toContain("Generating...");
+  });
+
+  it("hides the connected fresh-demo switch in live mode", () => {
+    expect(showConnectedFixtureDemoSwitch(true)).toBe(false);
+    expect(showConnectedFixtureDemoSwitch(false)).toBe(true);
+  });
+});
+
+describe("vault page runtime read", () => {
+  it("reads the public vault address only after connection()", () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const runtime = readFileSync(path.join(root, "src/lib/runtime-mode.ts"), "utf8");
+    const fn = runtime.slice(runtime.indexOf("export async function readVaultConnectConfig"));
+    const connectionAt = fn.indexOf("await connection()");
+    const readAt = fn.indexOf("publicLiveVaultRef()");
+    expect(connectionAt).toBeGreaterThanOrEqual(0);
+    expect(readAt).toBeGreaterThan(connectionAt);
+
+    const page = readFileSync(path.join(root, "src/app/vault/page.tsx"), "utf8");
+    expect(page).toContain("readVaultConnectConfig");
+    expect(page).toContain("liveVaultRef={liveVaultRef}");
+    expect(page.includes("\u2014")).toBe(false);
+  });
+});
+
+describe("source has no em dash", () => {
+  it("keeps U+2014 out of src", () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const absolute = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(absolute);
+          continue;
+        }
+        if (!/\.(ts|tsx|js|jsx|mjs|css|json)$/.test(entry.name) || !statSync(absolute).isFile()) continue;
+        if (readFileSync(absolute, "utf8").includes("\u2014")) offenders.push(path.relative(root, absolute));
+      }
+    };
+    walk(root);
+    expect(offenders).toEqual([]);
+  });
+});

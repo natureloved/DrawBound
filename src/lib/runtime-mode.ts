@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { isLiveMode } from "@/lib/tachi";
+import { publicLiveVaultRef } from "@/lib/public-live-vault";
 
 /**
  * Runtime adapter mode for UI copy.
@@ -10,4 +11,24 @@ import { isLiveMode } from "@/lib/tachi";
 export async function readRuntimeLiveMode(): Promise<boolean> {
   await connection();
   return isLiveMode();
+}
+
+export type VaultConnectConfig = {
+  live: boolean;
+  /** Public P2TR address. Absent when unset or not a vault address. */
+  liveVaultRef?: string;
+};
+
+/**
+ * Request-time config for the /vault connect form.
+ *
+ * `connection()` runs before either env read so Next.js cannot inline
+ * `TACHI_VAULT_REF` or `ALLOWED_VAULT_REFS` during `next build`. The page
+ * stays dynamically rendered. `liveVaultRef` is a public P2TR address only.
+ */
+export async function readVaultConnectConfig(): Promise<VaultConnectConfig> {
+  await connection();
+  const live = isLiveMode();
+  const liveVaultRef = publicLiveVaultRef();
+  return liveVaultRef ? { live, liveVaultRef } : { live };
 }
