@@ -20,7 +20,7 @@ import {
  * for a hardened child, with the 0x00 pad at OFFSET 0. The original code wrote
  * the key at offset 0 and left data[32] as the implicit zero, producing
  * `key || 0x00 || index`. That is a different 37-byte string, so it derived a
- * well-formed but wrong private key — silently, with no error and no way to
+ * well-formed but wrong private key, silently, with no error and no way to
  * notice short of comparing addresses.
  *
  * The vectors below are BIP-32 Test vector 1 plus the BIP-39 reference mnemonic.
@@ -73,10 +73,10 @@ describe("BIP-32 derivation", () => {
     // that would have caught the original off-by-one immediately.
     const master = masterKeyFromSeed(VECTOR_1_SEED);
     const wrong = new Uint8Array(37);
-    wrong.set(master.key, 0); // key || 0x00 || index — the old, buggy layout
+    wrong.set(master.key, 0); // key || 0x00 || index, the old, buggy layout
     const correct = new Uint8Array(37);
     correct[0] = 0x00;
-    correct.set(master.key, 1); // 0x00 || key || index — BIP-32
+    correct.set(master.key, 1); // 0x00 || key || index, BIP-32
     for (const buffer of [wrong, correct]) {
       buffer[33] = 0x80;
       buffer[36] = 0x00;

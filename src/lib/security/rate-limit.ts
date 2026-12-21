@@ -73,7 +73,7 @@ export function rateLimit(
  * `x-forwarded-for` / `x-real-ip` are client-supplied unless a proxy you control
  * overwrites them, so they are honored ONLY when TRUSTED_PROXY_HOPS is set to the
  * number of proxy hops in front of this app. Without that, the key falls back to
- * a single shared bucket — rate limiting degrades, but cannot be defeated by
+ * a single shared bucket, rate limiting degrades, but cannot be defeated by
  * rotating a header, which is the failure mode that matters: an attacker who can
  * pick their own bucket key has no rate limit at all.
  */

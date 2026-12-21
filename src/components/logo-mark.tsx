@@ -1,9 +1,9 @@
 /**
- * DrawBound brand mark — the single source of truth for the logo.
+ * DrawBound brand mark: the single source of truth for the logo.
  *
  * Ramp Editorial identity (option 1, "Bound D"): a deep-green rounded square
  * carrying a lime D whose bowl is closed by the vertical bound bar. The limit
- * is inside the letter — credit drawn up to the bar, never past it. The mark
+ * is inside the letter: credit drawn up to the bar, never past it. The mark
  * is drawn on a 28-unit grid (see docs/brand.md for construction, clearspace
  * and minimum size) and stays legible at 16px favicon size because it is one
  * letterform and one bar, nothing else.

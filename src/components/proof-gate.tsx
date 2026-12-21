@@ -5,12 +5,12 @@ import { useState } from "react";
 import { ProofSlider } from "@/components/proof-slider";
 
 /**
- * Interactive proof gate — the hero product surface.
+ * Interactive proof gate: the hero product surface.
  *
  * An illustrative vault (100,000 sats collateral, 125% health floor, so the
  * proof limit is 80,000 sats) with a working draw slider. Dragging past the
  * limit flips health, pill, message and button to refusal live: the one
- * thing DrawBound does — refuse a draw the proof cannot cover — is playable
+ * thing DrawBound does (refuse a draw the proof cannot cover) is playable
  * before a visitor ever connects a vault. Amounts always show sats and
  * credit units together (1 unit = 10 sats).
  *

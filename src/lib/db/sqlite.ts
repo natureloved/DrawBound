@@ -25,7 +25,7 @@ import { isDemoVault } from "../demo";
  *
  * The durable default for any deployment that declares durable storage
  * (Docker/Fly set DB_BACKEND=sqlite and mount DATA_DIR). Records are stored
- * as JSON documents inside normal tables — the schema stays flexible while
+ * as JSON documents inside normal tables, the schema stays flexible while
  * SQL provides durability, atomic transactions, and indexed lookups. On
  * first open, an existing JSON store (drawbound.json) in the same DATA_DIR
  * is imported automatically and renamed to drawbound.json.imported, so

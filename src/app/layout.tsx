@@ -40,19 +40,19 @@ const SITE_URL = "https://drawbound-eight.vercel.app";
  * The asset is committed at public/brand/banner.png (1200x630), and Vercel
  * serves public/ as static files, so `$SITE_URL/brand/banner.png` is the
  * canonical URL for it. raw.githubusercontent.com is kept as the documented
- * fallback only — do not point the tag back at the repo.
+ * fallback only. Do not point the tag back at the repo.
  */
 const OG_IMAGE_URL = `${SITE_URL}/brand/banner.png`;
 
 export const metadata: Metadata = {
   // Required so openGraph/twitter resolve relative URLs to absolute ones.
   // Without metadataBase Next warns and emits a relative path that most
-  // crawlers and chat clients silently drop — which defeats the banner.
+  // crawlers and chat clients silently drop, which defeats the banner.
   metadataBase: new URL(SITE_URL),
-  title: "DrawBound: BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5",
+  title: "DrawBound: BTC-backed dbSTRC credit on Tachi signet",
   description:
     "Self-custodial Bitcoin-backed digital credit on Tachi signet. Lock BTC in a TAURUS vault, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and unilateral-exit path.",
-  // Brand assets live in public/brand/. The banner is the Open Graph card —
+  // Brand assets live in public/brand/. The banner is the Open Graph card.
   // 1200x630 is the canonical size every major chat app and crawler crops to.
   icons: {
     icon: [
@@ -65,7 +65,7 @@ export const metadata: Metadata = {
     type: "website",
     siteName: "DrawBound",
     url: SITE_URL,
-    title: "DrawBound: BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5",
+    title: "DrawBound: BTC-backed dbSTRC credit on Tachi signet",
     description:
       "Self-custodial Bitcoin-backed digital credit on Tachi signet. Lock BTC in a TAURUS vault, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and unilateral-exit path.",
     images: [
@@ -74,13 +74,13 @@ export const metadata: Metadata = {
         secureUrl: OG_IMAGE_URL,
         width: 1200,
         height: 630,
-        alt: "DrawBound — BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5.",
+        alt: "DrawBound: BTC-backed dbSTRC credit on Tachi signet.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "DrawBound: BTC-backed dbSTRC credit for OP_FREEDOM Bounty #5",
+    title: "DrawBound: BTC-backed dbSTRC credit on Tachi signet",
     description:
       "Self-custodial Bitcoin-backed digital credit on Tachi signet. Lock BTC in a TAURUS vault, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and unilateral-exit path.",
     images: [OG_IMAGE_URL],
@@ -96,7 +96,7 @@ export const metadata: Metadata = {
  * Mobile-first viewport. `viewport-fit=cover` lets the page extend under the
  * notch/home-indicator so `env(safe-area-inset-*)` can pad it back; without it
  * iOS Safari renders a small white letterbox and content sits under the
- * Dynamic Island. `maximumScale` is deliberately NOT capped — shrinking the
+ * Dynamic Island. `maximumScale` is deliberately NOT capped. Shrinking the
  * page to fit a wide metrics table is a legitimate accessibility gesture.
  */
 export const viewport: Viewport = {

@@ -109,7 +109,7 @@ async function postHandler(request: Request) {
     }
     if (ownershipPubRaw) {
       // The daemon indexes vaults by user key hex, not by address, so the
-      // key is presented explicitly — and must derive the very address the
+      // key is presented explicitly, and must derive the very address the
       // signature proved control of, or it binds nothing.
       const parsed = normalizeOwnershipPublicKey(ownershipPubRaw);
       const addressNetwork = env.network() === "mainnet" ? "mainnet" : env.network() === "regtest" ? "regtest" : "testnet";
@@ -144,7 +144,7 @@ async function postHandler(request: Request) {
   try {
     const snapshot = await readTachiSnapshot({ vaultAddress: vaultRef });
     lockedSats = snapshot.vault?.lockedSats;
-    // `readComplete` — not merely "a vault block came back" — is the honest test:
+    // `readComplete`, not merely "a vault block came back", is the honest test:
     // a response whose value fields this build cannot parse must not be reported as
     // a confirmed zero.
     liveReadOk = Boolean(snapshot.vault?.readComplete);
@@ -237,7 +237,7 @@ async function postHandler(request: Request) {
     );
   }
 
-  // Proof integrity is enforced HERE, at the boundary — the README/deployment
+  // Proof integrity is enforced HERE, at the boundary, the README/deployment
   // docs promise strict mode gates connect as well as every draw, so a proof
   // that fails verification (including a forged/allowlist-violating oracle
   // signature) must never open a session. Fails closed.

@@ -34,7 +34,7 @@ const MAX_HEALTH_BPS = 65_000;
 /**
  * A configured oracle that cannot attest is a denial, not a downgrade.
  * Callers turn this into a DENY receipt (draw), a 503 (connect/proofs), or a
- * frozen position — never into a server-derived self-attestation, which is
+ * frozen position, never into a server-derived self-attestation, which is
  * exactly the trust the oracle was configured to remove.
  */
 export class OracleUnavailableError extends Error {
@@ -47,22 +47,22 @@ export class OracleUnavailableError extends Error {
 /**
  * Fetches the freshest loan-health attestation available, in strict preference order:
  *
- * 1. EXTERNAL ORACLE (source: "oracle") — when HAT_ORACLE_URL is configured, the
+ * 1. EXTERNAL ORACLE (source: "oracle"), when HAT_ORACLE_URL is configured, the
  *    remote HAT/RIP oracle is asked for a signed attestation, authenticated
  *    with HAT_ORACLE_AUTH_TOKEN. The response must carry
  *    verification:"VERIFIED" plus (in strict mode) a Schnorr signature from
  *    an allowlisted oracle key; verifyNormalizedProof enforces that
- *    downstream. ANY oracle failure — unreachable, non-200, malformed,
- *    unbound — throws OracleUnavailableError. There is no fallback to
+ *    downstream. ANY oracle failure, unreachable, non-200, malformed,
+ *    unbound, throws OracleUnavailableError. There is no fallback to
  *    self-attestation once an oracle is configured: an attacker who can
  *    merely block the oracle must not be able to downgrade the gate to
  *    trusting this server's own arithmetic.
- * 2. SERVER-DERIVED FROM A LIVE READ (source: "derived") — only when no
+ * 2. SERVER-DERIVED FROM A LIVE READ (source: "derived"), only when no
  *    oracle is configured. Real locked-VTXO state
  *    is read from the Tachi daemon and the health ratio is computed against the
  *    position's actual debt. This is honest self-attestation: it reflects real
  *    chain state, but the computation is ours, not an independent oracle's.
- * 3. SERVER-DERIVED FROM MODELED COLLATERAL (source: "derived") — fallback when
+ * 3. SERVER-DERIVED FROM MODELED COLLATERAL (source: "derived"), fallback when
  *    the network read fails (e.g. offline tests); still debt-aware, never a
  *    constant "healthy".
  */
@@ -152,7 +152,7 @@ export async function fetchLiveLoanHealthProof(
 
     const observed = snapshot.vault?.lockedSats ?? 0;
 
-    // Live mode collateral is exactly what the daemon reports — including 0.
+    // Live mode collateral is exactly what the daemon reports, including 0.
     // Falling back to modeled collateral here is how a draw gets priced against
     // sats that are not in the vault.
     if (env.liveEnabled()) {

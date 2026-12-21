@@ -19,7 +19,7 @@ import { isHex } from "@/lib/wallet/canonical";
  *
  * Honesty note: this authenticates the browser session that connected the vault;
  * it does not prove on-chain ownership of the vault (that would require a
- * signature from the vault key itself — the Taurus-signed txHex in live mode).
+ * signature from the vault key itself, the Taurus-signed txHex in live mode).
  * Sessions live in process memory; a server restart invalidates them and the
  * browser reconnects automatically with its stored keypair.
  */
@@ -51,7 +51,7 @@ const SWEEP_INTERVAL_MS = 60_000;
 // Revocation has to survive the stateless path. `getSession` deliberately
 // re-admits a token whose HMAC still verifies when the in-memory map misses
 // (multi-container serverless deployments), and that same fallback silently
-// re-admitted REVOKED tokens — so `POST /api/wallet/disconnect` had no effect
+// re-admitted REVOKED tokens, so `POST /api/wallet/disconnect` had no effect
 // on a token that had ever left this process.
 //
 // Revocation is therefore per-token, not a global epoch: disconnecting one
@@ -64,7 +64,7 @@ const SWEEP_INTERVAL_MS = 60_000;
 // container that saw the disconnect. A different serverless container can
 // still re-admit a revoked token through the stateless fallback until it
 // expires (sessions are short-lived; default 12h). Cross-container
-// revocation needs a shared store (Redis / signed-cookie sessions) — see
+// revocation needs a shared store (Redis / signed-cookie sessions), see
 // docs/deployment.md.
 const revokedTokens = new Map<string, number>();
 
@@ -163,7 +163,7 @@ function sweepExpiredSessions(now = Date.now()): void {
 }
 
 /**
- * Session-token HMAC key, resolved lazily — not at module load.
+ * Session-token HMAC key, resolved lazily, not at module load.
  *
  * - Set SESSION_SECRET (min 32 chars, validated in env.ts) per deployment.
  * - NEVER derived from ADMIN_TOKEN: a header-presented admin token is not a
@@ -304,7 +304,7 @@ export function getSession(token: string | null | undefined): Session | undefine
 
 export function revokeSession(token: string | null | undefined): boolean {
   if (!token) return false;
-  // Record this token — and only this token — as revoked, so the stateless
+  // Record this token, and only this token, as revoked, so the stateless
   // HMAC fallback cannot re-admit it (deleting from the map alone was not
   // enough: `getSession` re-cached any HMAC-valid token on its next
   // presentation). Other live sessions are unaffected.

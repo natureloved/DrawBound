@@ -19,7 +19,7 @@
  *
  * The chain-id rule mirrors the vendor SDK's own (`assertDaemonChainId` in
  * `@tachibtc/taurus-vault-core`): exact match after case folding, with one
- * deliberate allowance — a bare bitcoin network name (`"signet"`) matches a
+ * deliberate allowance, a bare bitcoin network name (`"signet"`) matches a
  * chain id that carries it as a token (`"tachi-signet-1"`).
  */
 import { chainIdForWalletChain } from "@tachibtc/taurus-vault-core";
@@ -37,7 +37,7 @@ export const BECH32_HRP: Record<TachiLiveNetwork, string> = {
   mainnet: "bc",
 };
 
-/** Fixture-style vault references (`vault:taurus:signet:…`) — never a chain address. */
+/** Fixture-style vault references (`vault:taurus:signet:…`), never a chain address. */
 export function isFixtureVaultRef(ref: string): boolean {
   const canonical = canonicalVaultRef(ref).toLowerCase();
   return canonical.startsWith("vault:") || canonical.includes("drawbound-demo") || canonical.startsWith("tb1pdemo");
@@ -300,7 +300,7 @@ export function checkVaultRef(ref: string, network: TachiLiveNetwork, mode: "liv
   }
 
   // Full validation (charset, checksum, witness version, program length) rather
-  // than the prefix sniff bip322-js's isP2TR performs — it happily calls
+  // than the prefix sniff bip322-js's isP2TR performs, it happily calls
   // "tb1pINVALID…" a taproot address, which is not a thing a vault can be.
   const decoded = decodeSegwitAddress(value);
   if (!decoded) {

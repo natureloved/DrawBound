@@ -5,7 +5,7 @@ import type { SignedTransition, TransitionRequest } from "./types";
 /**
  * Demo transition payloads and session signing.
  *
- * IMPORTANT — honesty boundary: `buildDemoTransition` produces a SYNTHETIC,
+ * IMPORTANT, honesty boundary: `buildDemoTransition` produces a SYNTHETIC,
  * self-labelled payload (magic prefix `dbdemo01`). It is a rehearsal artifact
  * for FIXTURE mode only. It is not a Bitcoin transaction, it is not signed with
  * any vault key, and `LiveTachiAdapter` refuses to broadcast it. A live credit
@@ -37,7 +37,7 @@ export function buildDemoTransition(request: TransitionRequest): SignedTransitio
   const witnessSig = bytesToHex(sha256(new TextEncoder().encode(`sig:${txHash}:${request.vaultRef}`)));
   const rawPayloadHex = bytesToHex(new TextEncoder().encode(canonicalPayload));
 
-  // [magic 8 hex][txHash 64][witness 64][payload] — tagged so it can never be
+  // [magic 8 hex][txHash 64][witness 64][payload], tagged so it can never be
   // mistaken for a real Bitcoin transaction by any Drawbound code path.
   const txHex = `${SYNTHETIC_TX_MAGIC}${txHash}${witnessSig}${rawPayloadHex}`;
   return { txHex, txid: txHash };

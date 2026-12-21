@@ -93,7 +93,7 @@ export function deriveChildKey(
   //
   // Getting this wrong is silent: writing the key at offset 0 and leaving
   // data[32] as the implicit zero produces `key || 0x00 || index` instead of
-  // `0x00 || key || index` — a different 37-byte string that yields a
+  // `0x00 || key || index`, a different 37-byte string that yields a
   // well-formed but entirely wrong key. See src/tests/bip32.test.ts.
   const data = new Uint8Array(37);
   if (index >= HARDENED_OFFSET) {

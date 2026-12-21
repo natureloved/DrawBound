@@ -105,7 +105,7 @@ function configuredNetwork(value = process.env.TACHI_NETWORK): TachiReadNetwork 
  * `result.vtxos.reduce((t, v) => t + v.amount, 0)` looked fine and was not: a daemon
  * that names the field `amount_sat` (or answers with strings) made every funded
  * vault read as 0 sats, which in live mode is simultaneously "no collateral" and
- * "no credit limit" — an outcome indistinguishable from an unfunded vault. The
+ * "no credit limit", an outcome indistinguishable from an unfunded vault. The
  * shared parser reports incompleteness instead, and callers refuse to decide.
  */
 function lockedSummary(address: string, result: LockedVTXOsResponse): TachiReadOnlySnapshot["vault"] {
@@ -135,7 +135,7 @@ export async function readTachiSnapshot(options: {
   // connection and then stalls (or a network that black-holes the response)
   // left this call hanging indefinitely. The route awaits it directly, so the
   // browser's fetch to /api/tachi/diagnostics never resolved and surfaced as
-  // "Failed to fetch" — an error with no cause the user can act on.
+  // "Failed to fetch", an error with no cause the user can act on.
   const timeoutMs = options.timeoutMs ?? 12_000;
   const deadline = new Promise<never>((_, reject) => {
     const timer = setTimeout(() => reject(new Error(`Tachi read timed out after ${timeoutMs}ms (${baseUrl})`)), timeoutMs);

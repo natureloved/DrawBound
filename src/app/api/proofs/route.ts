@@ -13,7 +13,7 @@ import { protocolNow } from "@/lib/domain/clock";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/proofs — refresh the loan-health attestation for the SESSION's position.
+ * POST /api/proofs, refresh the loan-health attestation for the SESSION's position.
  *
  * A session is required: proofs mutate position state, and the position is
  * resolved from the authenticated session (never from client-supplied ids).

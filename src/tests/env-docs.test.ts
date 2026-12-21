@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
  * a broadcast is armed by what those files say. Two kinds of drift make that dangerous,
  * and both are cheap to prevent:
  *
- *  - a key documented but not read anywhere — the operator sets it believing a gate is
+ *  - a key documented but not read anywhere, the operator sets it believing a gate is
  *    closed while nothing enforces it;
- *  - a key read by the config module but undocumented — the gate exists but nobody
+ *  - a key read by the config module but undocumented, the gate exists but nobody
  *    deploying knows to set it (this is how `ALLOW_INSECURE_RESET`, a destructive escape
  *    hatch, sat undeclared).
  */

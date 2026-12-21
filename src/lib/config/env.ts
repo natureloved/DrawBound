@@ -70,7 +70,7 @@ const envSchema = z.object({
   SESSION_TTL_MINUTES: z.coerce.number().int().positive().default(720),
   // Session-token HMAC key. Empty means "unset": fine for local dev/tests
   // (a documented dev-only fallback applies), but production refuses to boot
-  // without it — see sessions.ts. A short value is a misconfiguration, not a
+  // without it, see sessions.ts. A short value is a misconfiguration, not a
   // secret, so anything under 32 characters fails validation.
   SESSION_SECRET: z.union([z.string().min(32), z.literal("")]).default(""),
   // External HAT/RIP oracle. The URL alone is not a trust anchor: the oracle
@@ -112,9 +112,9 @@ export type EnvShape = z.infer<typeof envSchema>;
  * The second group is the signet binding: a live deployment used to boot with an
  * empty allowlist, no vault ref, and an address from another network, then fail
  * confusingly at the first broadcast (or not fail at all). Those are now startup
- * errors. The prefix test here is deliberately cheap — the authoritative bech32m
+ * errors. The prefix test here is deliberately cheap, the authoritative bech32m
  * decode lives in `checkVaultRef` (src/lib/tachi/signet.ts) and runs on every
- * live operation — but it must not import that module: this function executes
+ * live operation, but it must not import that module: this function executes
  * while `env` is still initializing, so the config module has to stay a leaf.
  */
 const P2TR_PREFIX: Record<string, string> = { signet: "tb1p", regtest: "bcrt1p", mainnet: "bc1p" };

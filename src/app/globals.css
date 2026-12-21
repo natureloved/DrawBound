@@ -1,4 +1,4 @@
-/* Fonts are self-hosted by next/font in layout.tsx — no external request. */
+/* Fonts are self-hosted by next/font in layout.tsx, no external request. */
 @import "tailwindcss";
 @source "../**/*.{ts,tsx}";
 
@@ -21,7 +21,7 @@
   --text-muted: #9a9189;
   /* #948c82 is 6.00:1 on #0a0908 (AA); the old #5c554c was 2.71:1 and was used
      for real text (labels, code comments, helper text), not just decoration.
-     Hairlines/dividers that reference this token get slightly lighter too —
+     Hairlines/dividers that reference this token get slightly lighter too:
      that is the acceptable trade for a single text token. */
   --text-dim: #948c82;
   --gold: #e8a04e;
@@ -258,7 +258,7 @@ body::before {
  * Safe default: content is VISIBLE unless JavaScript has opted into the
  * animation (ScrollReveal adds `reveal-anim` to <html> on mount). The old
  * shape started at `opacity: 0` in CSS, so anything the observer never
- * reached — JS off, observer unsupported, a static screenshot — stayed
+ * reached, JS off, observer unsupported, a static screenshot, stayed
  * invisible. Now a missed observer can only skip an animation, never hide
  * content. `prefers-reduced-motion` also forces everything visible. */
 .reveal {
@@ -795,7 +795,7 @@ button,
   min-height: 44px;
 }
 
-/* Inline links inside copy are exempt — they are not standalone controls. */
+/* Inline links inside copy are exempt, they are not standalone controls. */
 p a,
 li a,
 td a,
@@ -805,7 +805,7 @@ td a,
 
 /* 4. Horizontal padding is handled per-section by Tailwind's `px-4 sm:px-6
    lg:px-10` (see the section elements themselves). A blanket rule here would
-   double up with those classes — the original px-6 plus this file's 1rem gave
+   double up with those classes, the original px-6 plus this file's 1rem gave
    40px of gutter at 375px and wasted 10% of the screen. */
 
 /* The proof-section code sample scrolls horizontally on a phone; a smaller
@@ -948,7 +948,7 @@ body {
    A CSS grid sizes its implicit single column to the items' min-content width.
    When one item is an unbreakable block (a `<pre>`, a long address, a code
    sample), that min-content width is enormous and the whole track blows past
-   the viewport — the page then scrolls sideways even though body has
+   the viewport, the page then scrolls sideways even though body has
    `overflow-x: hidden`, which silently clips the far side of the content.
    `min-w-0` on the items fixes most cases, but a grid whose tracks are still
    resolved wider than its container needs the cap stated explicitly. */
@@ -969,7 +969,7 @@ body {
    site, pad the ones whose intrinsic height comes from font-size alone.
 
    NOTE: prose links (e.g. "trust budget" in a paragraph) are deliberately
-   exempt — expanding them to 44px would break the line's rhythm for no
+   exempt, expanding them to 44px would break the line's rhythm for no
    usability gain, since the whole paragraph is already tappable context.
 */
 header a[class*="flex items-center"],
@@ -1111,7 +1111,7 @@ p a,
    RAMP EDITORIAL IDENTITY (2026-12-19, user pick I)
    Warm stone, deep green, acid lime. Playfair Display headlines, Instrument
    Sans interface, JetBrains Mono for proof data and tabular figures only.
-   One accent for action, green only for proven, red only for refusal —
+   One accent for action, green only for proven, red only for refusal:
    everything else neutral. This block is the design source of truth; it
    intentionally overrides the earlier dark palette above.
    ========================================================================== */

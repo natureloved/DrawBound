@@ -13,16 +13,16 @@ import type { LoanHealthProof } from "../domain/types";
  * 2. If a BIP-340 Schnorr signature is attached, it MUST verify against the
  *    attached x-only oracle pubkey over the 32-byte digest. A broken or forged
  *    signature rejects even in non-strict mode.
- * 3. STRICT MODE — when PROOF_RELAY_PUBLIC_KEYS is configured (recommended for
+ * 3. STRICT MODE, when PROOF_RELAY_PUBLIC_KEYS is configured (recommended for
  *    any live deployment), an attached signature from an allowlisted oracle key
  *    is REQUIRED. Unsigned self-derived attestations are then rejected, which
  *    removes the server's ability to self-attest health.
  *
  * Note on (2): a well-formed signature from an UNKNOWN key only proves the
- * attestation was signed by *somebody* — use verifyProofSignature when the
+ * attestation was signed by *somebody*, use verifyProofSignature when the
  * oracle's identity must be allowlisted too.
  *
- * Without strict mode, unsigned "derived"/"fixture" proofs remain acceptable —
+ * Without strict mode, unsigned "derived"/"fixture" proofs remain acceptable:
  * that is the documented testnet/demo trust model (see docs/threat-model.md):
  * the health ratio is computed by this server from its own live vault reads.
  */

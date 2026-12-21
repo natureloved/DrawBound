@@ -22,7 +22,7 @@ const NAV_ITEMS = [
  * - `body` scroll is locked while the drawer is open; without it, a finger
  *   swipe scrolls the page behind the overlay instead of closing it.
  * - Focus is trapped inside the drawer while it is open (Tab cycles, Escape
- *   closes, focus returns to the toggle) — without it, keyboard users tab
+ *   closes, focus returns to the toggle). Without it, keyboard users tab
  *   into the page behind the overlay.
  * - `active` is derived from scroll position, so the highlighted item tracks
  *   the section you are actually reading.
