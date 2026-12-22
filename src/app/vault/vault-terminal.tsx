@@ -293,7 +293,15 @@ const formatDate = (value?: string) =>
 
 const formatHealth = (bps?: number) => (bps == null ? "-" : `${(bps / 100).toFixed(2)}%`);
 
-export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: boolean; liveVaultRef?: string }) {
+export function VaultTerminal({
+  initialLive,
+  liveVaultRef,
+  allowAnySignetVault,
+}: {
+  initialLive: boolean;
+  liveVaultRef?: string;
+  allowAnySignetVault?: boolean;
+}) {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [position, setPosition] = useState<PositionView | null>(null);
   const [receipts, setReceipts] = useState<DecisionReceipt[]>([]);
@@ -1237,6 +1245,11 @@ export function VaultTerminal({ initialLive, liveVaultRef }: { initialLive: bool
                       if (e.key === "Enter" && vaultInput.trim()) void connect(vaultInput);
                     }}
                   />
+                  {isLive && allowAnySignetVault ? (
+                    <p className="text-[11px] font-mono text-[var(--text-muted)] leading-relaxed">
+                      Use the pre-filled signet vault, or paste your own signet tb1p... TAURUS vault address.
+                    </p>
+                  ) : null}
                   <button
                     onClick={() => {
                       const nonce = ownershipChallenge?.nonce ?? "";

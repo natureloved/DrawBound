@@ -53,6 +53,7 @@ describe("environment validation", () => {
     expect(() => validateEnv(env({ KILL_SWITCH: "yes" }))).toThrow(/Invalid environment configuration/);
     expect(() => validateEnv(env({ LIVE_TACHI_ENABLED: "1" }))).toThrow(/Invalid environment configuration/);
     expect(() => validateEnv(env({ ALLOW_MAINNET: "TRUE" }))).toThrow(/Invalid environment configuration/);
+    expect(() => validateEnv(env({ ALLOW_ANY_SIGNET_VAULT: "TRUE" }))).toThrow(/Invalid environment configuration/);
   });
 
   it("rejects unknown networks and storage backends", () => {

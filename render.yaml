@@ -59,3 +59,7 @@ services:
         sync: false
       - key: ALLOWED_VAULT_REFS
         sync: false
+      # Opt-in open signet vaults. Keep false unless judges should connect
+      # their own tb1p TAURUS vaults. Never set true on mainnet.
+      - key: ALLOW_ANY_SIGNET_VAULT
+        value: "false"

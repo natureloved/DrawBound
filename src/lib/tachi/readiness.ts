@@ -97,18 +97,28 @@ export function configReadiness(): ReadinessReport {
 
   const allowed = env.allowedVaultRefs();
   const unbound = allowed.filter((ref) => !checkVaultRef(ref, network).ok);
+  const openSignetVaults = env.allowAnySignetVault() && network !== "mainnet";
   checks.push(
     check({
       id: "allowlist",
       label: "Vault allowlist",
-      ok: allowed.length > 0 && unbound.length === 0,
-      detail:
-        allowed.length === 0
+      ok: openSignetVaults ? unbound.length === 0 : allowed.length > 0 && unbound.length === 0,
+      detail: openSignetVaults
+        ? unbound.length > 0
+          ? `not valid for ${network}: ${unbound.join(", ")}`
+          : network === "signet"
+            ? "Open signet mode: any valid signet P2TR vault allowed"
+            : `Open ${network} mode: any valid ${network} P2TR vault allowed`
+        : allowed.length === 0
           ? "ALLOWED_VAULT_REFS is empty; live connect/read/transition would be unbounded"
           : unbound.length > 0
             ? `not valid for ${network}: ${unbound.join(", ")}`
             : `${allowed.length} vault(s) allowlisted`,
-      fix: "list the vault addresses live mode may touch, comma-separated",
+      fix: openSignetVaults
+        ? unbound.length > 0
+          ? "list only vault addresses valid for the configured network"
+          : undefined
+        : "list the vault addresses live mode may touch, comma-separated",
     }),
   );
 

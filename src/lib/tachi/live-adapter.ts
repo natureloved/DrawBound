@@ -28,9 +28,11 @@ import {
  *
  *  1. **Network gates**, mainnet needs the full explicit conjunction; the kill
  *     switch blocks every broadcast.
- *  2. **Vault binding**, the ref must be in `ALLOWED_VAULT_REFS` and be a P2TR
- *     address *on the configured network*; fixture-style refs are refused, and so
- *     is a transition that does not say which vault it moves value for.
+ *  2. **Vault binding**, the ref must be a P2TR address *on the configured
+ *     network*. By default it must also be in `ALLOWED_VAULT_REFS`. Open signet
+ *     mode (`ALLOW_ANY_SIGNET_VAULT=true`, never on mainnet) skips that static
+ *     membership check. Fixture-style refs are refused, and so is a transition
+ *     that does not say which vault it moves value for.
  *  3. **Exposure cap**, the obligation a live transition creates
  *     (`amount × CREDIT_UNIT_SATS`) must fit `MAX_TEST_SATS` on testnet.
  *  4. **Payload shape**, hex, plausible size, and never the synthetic `dbdemo01`
@@ -166,9 +168,11 @@ export class LiveTachiAdapter implements TachiAdapter {
     if (!vaultRef) {
       throw new TachiLiveError("Live operation requires the transition's vaultRef so the allowlist can bind it", { code: "POLICY" });
     }
-    const allowed = env.allowedVaultRefs();
-    if (allowed.length > 0 && !allowed.includes(canonicalVaultRef(vaultRef))) {
-      throw new TachiLiveError(`Vault ${vaultRef} is not in ALLOWED_VAULT_REFS; refusing live operation`, { code: "POLICY" });
+    if (env.vaultAllowlistEnforced()) {
+      const allowed = env.allowedVaultRefs();
+      if (allowed.length > 0 && !allowed.includes(canonicalVaultRef(vaultRef))) {
+        throw new TachiLiveError(`Vault ${vaultRef} is not in ALLOWED_VAULT_REFS; refusing live operation`, { code: "POLICY" });
+      }
     }
     // An allowlisted-but-foreign address is the mistake this catches: the daemon
     // indexes locked VTXOs by exact address string, so it can only ever answer 0.

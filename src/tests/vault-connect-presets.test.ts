@@ -147,12 +147,15 @@ describe("vault page runtime read", () => {
     const fn = runtime.slice(runtime.indexOf("export async function readVaultConnectConfig"));
     const connectionAt = fn.indexOf("await connection()");
     const readAt = fn.indexOf("publicLiveVaultRef()");
+    const openAt = fn.indexOf("allowAnySignetVault");
     expect(connectionAt).toBeGreaterThanOrEqual(0);
     expect(readAt).toBeGreaterThan(connectionAt);
+    expect(openAt).toBeGreaterThan(connectionAt);
 
     const page = readFileSync(path.join(root, "src/app/vault/page.tsx"), "utf8");
     expect(page).toContain("readVaultConnectConfig");
     expect(page).toContain("liveVaultRef={liveVaultRef}");
+    expect(page).toContain("allowAnySignetVault={allowAnySignetVault}");
     expect(page.includes("\u2014")).toBe(false);
   });
 });
