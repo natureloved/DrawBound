@@ -48,6 +48,9 @@ const envSchema = z.object({
   LIVE_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(30_000).default(1_500),
   LIVE_MAX_FEE_SATS: z.coerce.number().int().positive().max(1_000_000).default(5_000),
   ALLOW_MAINNET: z.enum(BOOL_STRINGS).default("false"),
+  // Opt-in: on signet/regtest only, skip the static ALLOWED_VAULT_REFS membership
+  // check so any valid network P2TR vault may connect. Never permitted on mainnet.
+  ALLOW_ANY_SIGNET_VAULT: z.enum(BOOL_STRINGS).default("false"),
   KILL_SWITCH: z.enum(BOOL_STRINGS).default("true"),
   MAX_TEST_SATS: z.coerce.number().int().positive().default(5000),
   MAX_DRAWS_PER_POSITION: z.coerce.number().int().nonnegative().default(3),
@@ -131,6 +134,17 @@ function looksLikeP2trForNetwork(value: string, network: string): boolean {
 }
 
 export function validatePolicy(source: NodeJS.ProcessEnv = process.env): void {
+  const allowAnySignetVault = source.ALLOW_ANY_SIGNET_VAULT?.trim() === "true";
+  const bootNetwork = source.TACHI_NETWORK?.trim() || "signet";
+  // Unbounded vaults are never allowed on mainnet, live or fixture: a copied
+  // signet config must not silently open every mainnet vault.
+  if (allowAnySignetVault && bootNetwork === "mainnet") {
+    invalid(
+      "ALLOW_ANY_SIGNET_VAULT",
+      "ALLOW_ANY_SIGNET_VAULT=true is refused when TACHI_NETWORK=mainnet; unbounded vaults are never allowed on mainnet",
+    );
+  }
+
   const hasOracle = Boolean(source.HAT_ORACLE_URL?.trim());
   // An oracle URL without its auth token would point the gate at an
   // unauthenticated signing service. Refuse in every mode, fixture included:
@@ -195,7 +209,8 @@ export function validatePolicy(source: NodeJS.ProcessEnv = process.env): void {
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean);
-  if (vaultRefs.length === 0) {
+  const openSignetVaults = allowAnySignetVault && (network === "signet" || network === "regtest");
+  if (vaultRefs.length === 0 && !openSignetVaults) {
     invalid("ALLOWED_VAULT_REFS", "live mode requires a non-empty vault allowlist; without it nothing bounds which vault may be transitioned");
   }
   const configured = source.TACHI_VAULT_REF?.trim();
@@ -289,6 +304,20 @@ export const env = {
   },
   mainnetAllowed(): boolean {
     return readBool("ALLOW_MAINNET", false) && readBool("LIVE_TACHI_ENABLED", false) && !readBool("KILL_SWITCH", true);
+  },
+  /**
+   * Opt-in open signet/regtest vaults. Default false. Runtime gates still
+   * refuse this on mainnet even if boot was somehow skipped.
+   */
+  allowAnySignetVault(): boolean {
+    return readBool("ALLOW_ANY_SIGNET_VAULT", false);
+  },
+  /**
+   * True when live connect/read/write must still match ALLOWED_VAULT_REFS.
+   * Open signet mode skips membership only off mainnet.
+   */
+  vaultAllowlistEnforced(): boolean {
+    return !(env.allowAnySignetVault() && env.network() !== "mainnet");
   },
   /** Base URL override for the Tachi daemon; empty means "use the per-network default". */
   tachiBaseUrl(): string | undefined {

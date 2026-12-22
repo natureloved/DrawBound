@@ -84,6 +84,7 @@ describe("environment documentation drift", () => {
       "KILL_SWITCH",
       "ALLOW_MAINNET",
       "ALLOWED_VAULT_REFS",
+      "ALLOW_ANY_SIGNET_VAULT",
       "TACHI_EXPECTED_CHAIN_ID",
       "LIVE_REQUIRE_CHAIN_ATTESTATION",
       "LIVE_REQUIRE_CHAIN_READ",

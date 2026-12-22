@@ -21,7 +21,8 @@ Every variable is validated at boot (`src/lib/config/env.ts`); a malformed value
 | `TACHI_NETWORK` | `signet` | `signet` / `regtest` / `mainnet` |
 | `TACHI_BASE_URL` | per-network | override daemon URL |
 | `TACHI_VAULT_REF` | — | operator's funded vault (live mode) |
-| `ALLOWED_VAULT_REFS` | — | comma-separated; enforced on connect/reads/writes in live mode |
+| `ALLOWED_VAULT_REFS` | — | comma-separated; enforced on connect/reads/writes in live mode unless `ALLOW_ANY_SIGNET_VAULT=true` |
+| `ALLOW_ANY_SIGNET_VAULT` | `false` | opt-in on signet/regtest: any valid network P2TR vault may connect and transact. Boot refuses this on mainnet. `TACHI_VAULT_REF` stays required so the default preset vault is always configured. Other live gates (`checkVaultRef`, `MAX_TEST_SATS`, oracle proofs, lender key, kill switch, ownership) still apply. |
 | `TACHI_EXPECTED_CHAIN_ID` | per-network | chain id the daemon must advertise (`tachi-signet-1` / `tachi-regtest-1`) |
 | `LIVE_REQUIRE_CHAIN_ATTESTATION` | `true` | refuse live work when the daemon does not name the expected chain (loopback excepted) |
 | `LIVE_REQUIRE_CHAIN_READ` | `true` | a failed/truncated locked-VTXO read denies instead of using modeled collateral |

@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { isLiveMode } from "@/lib/tachi";
 import { publicLiveVaultRef } from "@/lib/public-live-vault";
+import { env } from "@/lib/config/env";
 
 /**
  * Runtime adapter mode for UI copy.
@@ -17,6 +18,8 @@ export type VaultConnectConfig = {
   live: boolean;
   /** Public P2TR address. Absent when unset or not a vault address. */
   liveVaultRef?: string;
+  /** True when live visitors may paste any valid signet P2TR vault. */
+  allowAnySignetVault?: boolean;
 };
 
 /**
@@ -30,5 +33,10 @@ export async function readVaultConnectConfig(): Promise<VaultConnectConfig> {
   await connection();
   const live = isLiveMode();
   const liveVaultRef = publicLiveVaultRef();
-  return liveVaultRef ? { live, liveVaultRef } : { live };
+  const allowAnySignetVault = live && env.allowAnySignetVault() && env.network() !== "mainnet";
+  return {
+    live,
+    ...(liveVaultRef ? { liveVaultRef } : {}),
+    ...(allowAnySignetVault ? { allowAnySignetVault: true } : {}),
+  };
 }

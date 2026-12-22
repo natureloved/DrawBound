@@ -3,7 +3,7 @@ import { readTachiSnapshot } from "@/lib/tachi/read-only";
 import { connectVault, getPosition, positionIdForVault, withPositionLock, PositionCapacityError } from "@/lib/store";
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
-import { isLiveMode } from "@/lib/tachi";
+import { checkVaultRef, isLiveMode } from "@/lib/tachi";
 import { createSession } from "@/lib/auth/sessions";
 import {
   consumeOwnershipChallenge,
@@ -128,11 +128,19 @@ async function postHandler(request: Request) {
   // needs the existing position record and the daemon lookup below. Checking
   // signature-only here let any unrelated key satisfy strict mode.
 
-  // Live mode enforces ALLOWED_VAULT_REFS; mirror the adapter gate so connect fails closed too.
+  // Live mode enforces ALLOWED_VAULT_REFS unless open signet mode is on.
+  // Address validity still runs here so a malformed or foreign-network vault
+  // is refused at connect, not only at broadcast.
   if (isLiveMode()) {
-    const allowed = env.allowedVaultRefs();
-    if (allowed.length > 0 && !allowed.includes(vaultRef)) {
-      return forbidden("Vault is not in ALLOWED_VAULT_REFS; refusing connection");
+    if (env.vaultAllowlistEnforced()) {
+      const allowed = env.allowedVaultRefs();
+      if (allowed.length > 0 && !allowed.includes(vaultRef)) {
+        return forbidden("Vault is not in ALLOWED_VAULT_REFS; refusing connection");
+      }
+    }
+    const vaultCheck = checkVaultRef(vaultRef, env.network(), "live");
+    if (!vaultCheck.ok) {
+      return badRequest(`Vault reference rejected for ${env.network()}: ${vaultCheck.reason}`);
     }
   }
 
