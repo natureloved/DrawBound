@@ -5,4 +5,4 @@ Allow: /
 # API routes are dynamic and session-scoped; nothing here is for indexing.
 Disallow: /api/
 
-Sitemap: https://drawbound-eight.vercel.app/sitemap.xml
+Sitemap: https://drawbound.onrender.com/sitemap.xml

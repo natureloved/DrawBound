@@ -27,20 +27,22 @@ const jetbrainsMono = JetBrains_Mono({
 /**
  * Canonical origin for absolute metadata URLs (canonical links, og:url).
  *
- * This is the live deployment. Vercel serves this project from main on every
- * push, so it is the origin a shared link should resolve to.
+ * This is the live deployment. Render serves this project from main on every
+ * push as a single Docker web service, so it is the origin a shared link
+ * should resolve to.
  */
-const SITE_URL = "https://drawbound-eight.vercel.app";
+const SITE_URL = "https://drawbound.onrender.com";
 
 /**
  * The social banner.
  *
  * Pointed at the deployment's own copy of the asset rather than the
  * repository, because a link preview should resolve to the site being shared.
- * The asset is committed at public/brand/banner.png (1200x630), and Vercel
- * serves public/ as static files, so `$SITE_URL/brand/banner.png` is the
- * canonical URL for it. raw.githubusercontent.com is kept as the documented
- * fallback only. Do not point the tag back at the repo.
+ * The asset is committed at public/brand/banner.png (1200x630), and the
+ * Render Docker service serves public/ as static files, so
+ * `$SITE_URL/brand/banner.png` is the canonical URL for it.
+ * raw.githubusercontent.com is kept as the documented fallback only. Do not
+ * point the tag back at the repo.
  */
 const OG_IMAGE_URL = `${SITE_URL}/brand/banner.png`;
 

@@ -117,21 +117,27 @@ Rate-limit buckets are in-memory and keyed per session and per client IP (Fly-Cl
 
 Serverless deployments remain unsupported (no durable local disk, ephemeral memory).
 
-### The hosted demo is ephemeral — say so, don't discover it live
+### The hosted demo is ephemeral: say so, and do not discover it live
 
-The public Vercel deployment (drawbound-eight.vercel.app) runs serverless, so
-positions, receipts and sessions live in per-container memory or a local file
-that does not survive a container restart. Consequences an operator or a judge
-will hit in practice:
+The public site is https://drawbound.onrender.com, a single Docker web
+service on Render's free plan. It is built from `main` and auto-deploys on
+each push. The running service is in live mode on Tachi signet, with the
+HAT oracle embedded in the same container (`ENABLE_EMBEDDED_ORACLE=true`)
+and `ALLOW_ANY_SIGNET_VAULT=true`.
 
-- A position created on one request can be gone minutes later, and two
-  consecutive reads can disagree (e.g. `/api/health` reporting
-  `counts.positions: 1` while `/api/positions` returns `[]`) because each hit
-  may land on a different container.
-- Sessions are in-memory too: a restart invalidates them and the browser
-  reconnects automatically.
-- `uptimeSec` was removed from `/api/health` for the same reason — it was
-  always 0 on serverless.
+Render Free has no persistent disk, so the SQLite store under `/app/.data`
+is lost on redeploy or restart. The service also sleeps when idle, so a
+first visit can be slow. Consequences an operator or a judge will hit in
+practice:
+
+- A position created before a restart or redeploy can be gone afterwards,
+  along with receipts, the write-ahead journal and seen-transaction claims.
+- Session tokens are HMAC tokens, but the session epoch and position store
+  live on that ephemeral disk, so a restart can invalidate local state and
+  the browser reconnects.
+- This is one container, so consecutive reads hit the same process while it
+  is awake. After sleep or redeploy, `/api/health` can report
+  `counts.positions: 0` even if a visitor still has a stale browser session.
 
 For a durable demo, run the Docker image (or Fly, see `fly.toml`) with a
 volume mounted at `DATA_DIR` and `DB_BACKEND=sqlite`; Postgres is the next
@@ -205,14 +211,24 @@ Notes that save an afternoon:
   one-liner); an unreachable daemon shows up as a failed `daemon-attested` check, not a
   fallback.
 
-## Going live: why the public site is in fixture mode (blockers B1-B7)
+## Going live: public-site status and blockers B1-B7
 
-Recorded 2026-12-20 from the external review of `c719a41`. The public
-Vercel deployment runs current code; it is in fixture mode because of its
-environment, not its build. Each blocker below is hit in this order; fixing
-only the first ones does not go live, it fails differently. `APP_MODE` does
-not select the adapter at all — setting `APP_MODE=live` alone changes
-nothing.
+Recorded 2026-12-20 from the external review of `c719a41`. At that time the
+public site was a serverless deployment running current code in fixture
+mode because of its environment, not its build. Each blocker below is hit
+in this order; fixing only the first ones does not go live, it fails
+differently. `APP_MODE` does not select the adapter at all: setting
+`APP_MODE=live` alone changes nothing.
+
+As of 2026-12-23 the public site is https://drawbound.onrender.com.
+`/api/health` reports `mode: live`, `writesEnabled: true`,
+`killSwitch: false`, and `executionReady: true` on signet.
+`/api/tachi/diagnostics` reports open signet vault mode and a configured
+operator vault. That does not close every historical blocker, and it does
+not mean live unlock works: the Tachi daemon rejects spending a locked
+VTXO with code 13 (`vtxo is locked for vault`). No live repay or live
+unlock has been recorded. The table below stays the 2026-12-20 record;
+status notes after the table mark later hosting or runtime facts.
 
 | # | Blocker | Effect if it is the only thing you fix |
 |---|---|---|
@@ -220,20 +236,41 @@ nothing.
 | B2 | `KILL_SWITCH` is `true` (or unset, which means `true`) | Live mode boots, but every broadcast is refused. Disarm it last, re-arm it after the run. |
 | B3 | No complete proof anchor: live mode requires `HAT_ORACLE_URL` + `HAT_ORACLE_AUTH_TOKEN` **and** `PROOF_RELAY_PUBLIC_KEYS` together | **Live mode refuses to boot** if either half is missing. Flipping B1 alone takes the site down, not live. |
 | B4 | Oracle configured but not actually running/signing, or relay keys that do not include its key | Boot config passes, but strict mode rejects every proof the oracle cannot sign for an allowlisted key, so **no vault can connect**. The oracle must be up and its key allowlisted before B1/B2 flip. |
-| B5 | The configured operator vault holds no locked collateral (the Vercel-configured vault reported 0 locked sats / 0 VTXOs on 2026-12-20, and is also a demo-list ref) | Live connect is refused with 409. Fund a disposable signet vault, register the funding outpoint (`operator-live.mts register`), lock collateral, allowlist that vault. |
+| B5 | The configured operator vault holds no locked collateral (the then-configured public vault reported 0 locked sats / 0 VTXOs on 2026-12-20, and is also a demo-list ref) | Live connect is refused with 409. Fund a disposable signet vault, register the funding outpoint (`operator-live.mts register`), lock collateral, allowlist that vault. |
 | B6 | `LENDER_XONLY_PUBKEY` is unset | Live **repay** fails closed (repay-to-self cannot extinguish debt). Draws/unlocks are unaffected, which makes this easy to miss until repayment day. |
-| B7 | Serverless hosting with no durable disk (the public site is on Vercel) | Positions, the write-ahead journal and seen-transaction claims live per container and can vanish or disagree between requests, breaking the crash-safety guarantee. Live writes belong on a single instance with a volume (Docker/Fly + `DB_BACKEND=sqlite`), or behind a Postgres `StorageBackend` that does not exist yet. |
+| B7 | Serverless hosting with no durable disk (the public site at the 2026-12-20 review) | Positions, the write-ahead journal and seen-transaction claims live per container and can vanish or disagree between requests, breaking the crash-safety guarantee. Live writes belong on a single instance with a volume (Docker/Fly + `DB_BACKEND=sqlite`), or behind a Postgres `StorageBackend` that does not exist yet. |
+
+Status notes (2026-12-23), without rewriting the 2026-12-20 table:
+
+- B1, B2, B3, B4 and B6: Render `/api/health` and `/api/tachi/diagnostics`
+  on 2026-12-23 reported live mode on, kill switch off, strict proofs, a
+  configured proof anchor, and a configured lender key. Those runtime
+  checks were passing on the public Render service that day. This is an
+  observation of the running host, not a rewrite of the 2026-12-20 record.
+- B5: the 2026-12-20 row is about the then-configured public vault. It
+  stays as recorded. The current Render operator vault is configured and
+  open signet mode is on; this note does not re-measure locked collateral
+  on that vault.
+- B7: the public site is no longer the 2026-12-20 serverless host. Render
+  Free is a single Docker container, and it still has no persistent disk,
+  so SQLite under `/app/.data` is lost on redeploy or restart. The
+  durability concern remains. Lasting live state still belongs on a single
+  instance with a volume.
 
 Related traps: `DB_BACKEND=json` makes live mode refuse to boot (B8 in the
 review; not currently set anywhere public). `fly.toml` also ships fixture
-defaults on purpose — see the comment there. The full ordered procedure is
-the live execution runbook below plus the oracle/lender setup in the
+defaults on purpose; see the comment there. The committed `render.yaml`
+still pins fixture defaults as a safe blueprint, while the running Render
+dashboard environment currently arms live mode. The full ordered procedure
+is the live execution runbook below plus the oracle/lender setup in the
 hardening checklist; verify with `corepack pnpm live:check` (read-only,
 must pass every blocking check, including "Vault holds locked value")
 before disarming the kill switch. Live mode today is **operator-signed**:
 the borrower does not sign in the browser, recorded live draws are borrower
 self-transfers (no lender funds move), and no live repay or unlock is
-recorded yet. See docs/spikes-2026-12-20.md for what would change that.
+recorded yet. The Tachi daemon rejects spending a locked VTXO with code 13
+(`vtxo is locked for vault`). See docs/spikes-2026-12-20.md for what would
+change that.
 
 ## Smoke test
 
