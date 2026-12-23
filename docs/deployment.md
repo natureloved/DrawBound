@@ -119,16 +119,16 @@ Serverless deployments remain unsupported (no durable local disk, ephemeral memo
 
 ### The hosted demo is ephemeral: say so, and do not discover it live
 
-The public site is https://drawbound.onrender.com, a single Docker web
-service on Render's free plan. It is built from `main` and auto-deploys on
-each push. The running service is in live mode on Tachi signet, with the
-HAT oracle embedded in the same container (`ENABLE_EMBEDDED_ORACLE=true`)
-and `ALLOW_ANY_SIGNET_VAULT=true`.
+The public site is https://drawbound.onrender.com, a single Render Docker
+web service. It is built from `main` and auto-deploys on each push. The
+running service is in live mode on Tachi signet, with the HAT oracle
+embedded in the same container (`ENABLE_EMBEDDED_ORACLE=true`) and
+`ALLOW_ANY_SIGNET_VAULT=true`.
 
-Render Free has no persistent disk, so the SQLite store under `/app/.data`
-is lost on redeploy or restart. The service also sleeps when idle, so a
-first visit can be slow. Consequences an operator or a judge will hit in
-practice:
+No persistent disk is attached, so the SQLite store under `/app/.data` is
+lost on redeploy or restart. On the free plan the service also sleeps
+when idle, so a first visit can be slow. Consequences an operator or a
+judge will hit in practice:
 
 - A position created before a restart or redeploy can be gone afterwards,
   along with receipts, the write-ahead journal and seen-transaction claims.
@@ -153,7 +153,7 @@ Before exposing DrawBound publicly:
 3. **Strict proofs**: run the reference oracle (`ORACLE_PRIVATE_KEY=... HAT_ORACLE_AUTH_TOKEN=... pnpm oracle`, loopback-bound), point `HAT_ORACLE_URL` at it with the same `HAT_ORACLE_AUTH_TOKEN`, put its x-only key in `PROOF_RELAY_PUBLIC_KEYS`, and rotate both secrets on a schedule. Draws then verify signed attestations instead of trusting server self-computation, and an oracle outage denies draws instead of downgrading them.4. **CSP**: move from `'unsafe-inline'` scripts to nonce-based CSP via middleware; self-host fonts with `next/font` to drop the Google origins.
 5. **TLS/edge**: terminate TLS at a reverse proxy; HSTS is already sent. Put an edge rate limiter in front for multi-region traffic. If the proxy rewrites `X-Forwarded-For`, set `TRUSTED_PROXY_HOPS` to its hop count — otherwise the header is ignored and anonymous clients share one bucket (session holders still get per-session buckets).
 6. **Observability**: structured logging sink, error tracking, and uptime alerts on `/api/health`; alert on `killSwitch` state changes.
-7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight. The recording table in docs/tachi-integration.md IS filled for signet draws and the collateral lock (2026-11-12/13, plus the 2026-11-30 x-only proof run); no live repay or live unlock has been recorded yet — those rows stay empty until an operator executes them deliberately.
+7. **Live validation**: complete a funded disposable-signet write (see the live execution runbook below and the `docs/tachi-integration.md` recording requirement) before considering any broader launch. `corepack pnpm live:check` is the read-only preflight. The recording table in docs/tachi-integration.md IS filled for signet draws and the collateral lock (2026-11-12/13, plus the 2026-11-30 x-only proof run). One live repay is recorded for 2026-12-21, paid to the distinct lender key. No live unlock has been recorded. The Tachi daemon rejects spending a locked VTXO with code 13 (`vtxo is locked for vault`).
 8. **Product economics**: the implemented model (dbSTRC units via `CREDIT_UNIT_SATS`, fixed APR/term, simple ACT/365 interest, default + TAURUS CSV recourse) is recorded in [docs/credit-economics.md](credit-economics.md).
 
 ## Live execution runbook
@@ -226,8 +226,9 @@ As of 2026-12-23 the public site is https://drawbound.onrender.com.
 `/api/tachi/diagnostics` reports open signet vault mode and a configured
 operator vault. That does not close every historical blocker, and it does
 not mean live unlock works: the Tachi daemon rejects spending a locked
-VTXO with code 13 (`vtxo is locked for vault`). No live repay or live
-unlock has been recorded. The table below stays the 2026-12-20 record;
+VTXO with code 13 (`vtxo is locked for vault`). One live repay is
+recorded for 2026-12-21, paid to the distinct lender key. No live unlock
+has been recorded. The table below stays the 2026-12-20 record;
 status notes after the table mark later hosting or runtime facts.
 
 | # | Blocker | Effect if it is the only thing you fix |
@@ -251,9 +252,10 @@ Status notes (2026-12-23), without rewriting the 2026-12-20 table:
   stays as recorded. The current Render operator vault is configured and
   open signet mode is on; this note does not re-measure locked collateral
   on that vault.
-- B7: the public site is no longer the 2026-12-20 serverless host. Render
-  Free is a single Docker container, and it still has no persistent disk,
-  so SQLite under `/app/.data` is lost on redeploy or restart. The
+- B7: the public site is no longer the 2026-12-20 serverless host. The
+  current host is a single Render Docker container with no persistent
+  disk attached, so SQLite under `/app/.data` is lost on redeploy or
+  restart. On the free plan the service also sleeps when idle. The
   durability concern remains. Lasting live state still belongs on a single
   instance with a volume.
 
@@ -266,9 +268,10 @@ is the live execution runbook below plus the oracle/lender setup in the
 hardening checklist; verify with `corepack pnpm live:check` (read-only,
 must pass every blocking check, including "Vault holds locked value")
 before disarming the kill switch. Live mode today is **operator-signed**:
-the borrower does not sign in the browser, recorded live draws are borrower
-self-transfers (no lender funds move), and no live repay or unlock is
-recorded yet. The Tachi daemon rejects spending a locked VTXO with code 13
+the borrower does not sign in the browser, and recorded live draws are
+borrower self-transfers (no lender funds move). One live repay is recorded
+for 2026-12-21, paid to the distinct lender key. No live unlock is
+recorded. The Tachi daemon rejects spending a locked VTXO with code 13
 (`vtxo is locked for vault`). See docs/spikes-2026-12-20.md for what would
 change that.
 

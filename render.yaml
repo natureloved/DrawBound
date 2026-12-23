@@ -1,9 +1,10 @@
-# Render Blueprint: one free Docker web service.
+# Render Blueprint: one Docker web service.
 # Public site: https://drawbound.onrender.com
-# FIXTURE MODE IS DELIBERATE in this committed blueprint: Render Free has
-# no persistent disk, so the sqlite store at /app/.data is ephemeral and
-# sleep/redeploy wipes the write-ahead journal, seen-tx claims and debt
-# ledger. Arming live mode in the blueprint would broadcast against state
+# FIXTURE MODE IS DELIBERATE in this committed blueprint: no persistent
+# disk is attached, so the sqlite store at /app/.data is ephemeral and
+# redeploy or restart wipes the write-ahead journal, seen-tx claims and
+# debt ledger. On the free plan the service also sleeps when idle.
+# Arming live mode in the blueprint would broadcast against state
 # that can vanish. Live mode needs a durable volume host
 # (Fly/Railway/compose) per docs/deployment.md B7; only then flip
 # LIVE_TACHI_ENABLED/PROOF_MODE and disarm KILL_SWITCH last.
