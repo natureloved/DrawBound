@@ -19,4 +19,4 @@ do not demo it that way.
 
 For a scripted, click-free run of the same lifecycle (connect → draw → replay → stale-nonce → over-limit deny → repay → unlock → disconnect), use `corepack pnpm smoke` against a running instance.
 
-Current rehearsal mode is `FIXTURE` on signet, and say so out loud in the demo. Live signet draws ARE recorded (2026-11-12/13 and 2026-11-30, see tachi-integration.md), but they were operator-signed from the command line, and no live repay or unlock is recorded yet — do not present this fixture run as a live trace, and do not claim browser signing exists.
+Current rehearsal mode is `FIXTURE` on signet, and say so out loud in the demo. Live signet draws ARE recorded (2026-11-12/13 and 2026-11-30, see tachi-integration.md), and one live repay is recorded for 2026-12-21, paid to the distinct lender key. Those writes were operator-signed from the command line. No live unlock is recorded: the Tachi daemon rejects spending a locked VTXO with code 13 (`vtxo is locked for vault`). Do not present this fixture run as a live trace, and do not claim browser signing exists.
