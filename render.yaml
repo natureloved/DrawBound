@@ -1,10 +1,13 @@
 # Render Blueprint: one free Docker web service.
-# FIXTURE MODE IS DELIBERATE: Render Free has no persistent disk, so the
-# sqlite store at /app/.data is ephemeral and sleep/redeploy wipes the
-# write-ahead journal, seen-tx claims and debt ledger. Arming live mode
-# here would broadcast against state that can vanish. Live mode needs a
-# durable volume host (Fly/Railway/compose) per docs/deployment.md B7;
-# only then flip LIVE_TACHI_ENABLED/PROOF_MODE and disarm KILL_SWITCH last.
+# Public site: https://drawbound.onrender.com
+# FIXTURE MODE IS DELIBERATE in this committed blueprint: Render Free has
+# no persistent disk, so the sqlite store at /app/.data is ephemeral and
+# sleep/redeploy wipes the write-ahead journal, seen-tx claims and debt
+# ledger. Arming live mode in the blueprint would broadcast against state
+# that can vanish. Live mode needs a durable volume host
+# (Fly/Railway/compose) per docs/deployment.md B7; only then flip
+# LIVE_TACHI_ENABLED/PROOF_MODE and disarm KILL_SWITCH last.
+# The running public service may override these values in the dashboard.
 # The image CMD starts the Next.js app; ENABLE_EMBEDDED_ORACLE=true also
 # starts the private HAT/RIP oracle on loopback inside the same container.
 # Operator/chain secrets are prompted in the dashboard (sync: false).
