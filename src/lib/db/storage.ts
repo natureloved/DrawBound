@@ -154,10 +154,28 @@ function dbFile(): string {
   return path.join(dataDir(), "drawbound.json");
 }
 
+const FIXTURE_DEMO_VAULT_REF = "vault:taurus:signet:drawbound-demo";
+
+/**
+ * Fixture rehearsal seed. A live TACHI_VAULT_REF is a real funded vault, not
+ * a demo fixture: copying it onto pos_demo_01 used to make a fresh live boot
+ * look as if the showcase vault already had a position on record.
+ */
+function seedVaultRef(): string {
+  const configured = process.env.TACHI_VAULT_REF?.trim();
+  if (configured && isDemoVault(configured)) return canonicalVaultRef(configured);
+  return FIXTURE_DEMO_VAULT_REF;
+}
+
+/** Live boots start empty; the first real connect creates the vault position. */
+export function shouldSeedDemoPosition(): boolean {
+  return !env.liveEnabled();
+}
+
 export function seedDemoPosition(): CreditPosition {
   return {
     id: "pos_demo_01",
-    vaultRef: canonicalVaultRef(process.env.TACHI_VAULT_REF?.trim() || "vault:taurus:signet:drawbound-demo"),
+    vaultRef: seedVaultRef(),
     collateralSats: 5000,
     debtUnits: 0,
     principalUnits: 0,
@@ -291,7 +309,7 @@ export class StorageRepository implements StorageBackend {
         // An existing file with no positions is a real (emptied) store, not a
         // reason to resurrect the seed over it.
         this.memoryState = validated;
-        if (Object.keys(this.memoryState.positions).length === 0) {
+        if (Object.keys(this.memoryState.positions).length === 0 && shouldSeedDemoPosition()) {
           this.memoryState.positions = { pos_demo_01: seedDemoPosition() };
         }
       })().catch((error) => {
@@ -654,7 +672,7 @@ export class StorageRepository implements StorageBackend {
 
   async reset(): Promise<void> {
     await this.mutate((state) => {
-      state.positions = { pos_demo_01: seedDemoPosition() };
+      state.positions = shouldSeedDemoPosition() ? { pos_demo_01: seedDemoPosition() } : {};
       state.receipts = [];
       state.processedDraws = {};
       state.proofs = {};

@@ -14,7 +14,7 @@ import {
   showConnectedFixtureDemoSwitch,
   VaultConnectPresets,
 } from "@/app/vault/connect-presets";
-import { publicLiveVaultRef } from "@/lib/public-live-vault";
+import { isPublicLiveShowcaseVault, publicLiveVaultRef } from "@/lib/public-live-vault";
 
 const SIGNET = "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3";
 const OTHER_SIGNET = "tb1pg9pp730v2mjw6833kgvmkmn7l35whpyzaxsljzyn537cjyyn3j8qtw7lsv";
@@ -74,6 +74,13 @@ describe("public live vault reference", () => {
     expect(publicLiveVaultRef(env({ TACHI_NETWORK: "mainnet", TACHI_VAULT_REF: MAINNET }))).toBe(MAINNET);
     expect(publicLiveVaultRef(env({ TACHI_NETWORK: "regtest", TACHI_VAULT_REF: REGTEST }))).toBe(REGTEST);
     expect(publicLiveVaultRef(env({ TACHI_NETWORK: "mainnet", ALLOWED_VAULT_REFS: SIGNET }))).toBeUndefined();
+  });
+
+  it("recognizes only the published showcase address", () => {
+    const source = env({ TACHI_VAULT_REF: SIGNET, ALLOWED_VAULT_REFS: OTHER_SIGNET });
+    expect(isPublicLiveShowcaseVault(SIGNET, source)).toBe(true);
+    expect(isPublicLiveShowcaseVault(SIGNET.toUpperCase(), source)).toBe(true);
+    expect(isPublicLiveShowcaseVault(OTHER_SIGNET, source)).toBe(false);
   });
 
   it("never returns private keys or secret tokens", () => {
