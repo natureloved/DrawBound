@@ -14,11 +14,13 @@ import {
   verifyOwnershipSignature,
   type OwnershipPublicKey,
 } from "@/lib/auth/ownership";
-import { matchesRestoreKeyHash, restoreKeyHashFor, verifyPossessionProof } from "@/lib/auth/possession";import { TachiHttpClient } from "@/lib/tachi/http-client";
+import { matchesRestoreKeyHash, restoreKeyHashFor, verifyPossessionProof } from "@/lib/auth/possession";
+import { TachiHttpClient } from "@/lib/tachi/http-client";
 import { badRequest, forbidden, guardRateLimit, withStorageErrorHandling, hasAdminToken, readJsonBody, storageUnavailable } from "@/app/api/_lib/http";
 import { isHex } from "@/lib/wallet/canonical";
 import { canonicalVaultRef, isMixedCaseBech32 } from "@/lib/wallet/address";
 import { demoPositionId, isDemoVault } from "@/lib/demo";
+import { isPublicLiveShowcaseVault } from "@/lib/public-live-vault";
 import { env } from "@/lib/config/env";
 import { observeAndPresent } from "@/lib/credit-observe";
 import { protocolNow } from "@/lib/domain/clock";
@@ -257,7 +259,6 @@ async function postHandler(request: Request) {
     return badRequest(reason);
   }
 
-
   // Restoring ANY existing non-demo position grants control over its credit
   // line and receipts, so it must be proven, not assumed, debt or no debt:
   // a stranger who merely knows a vaultRef used to get a session on its
@@ -266,6 +267,11 @@ async function postHandler(request: Request) {
   // bound BIP-322 ownership proof, or an admin token. Demo vaults stay
   // per-visitor reconnectable so judges and rehearsal visitors are never
   // locked out; a first connect to a new vault pins the restore key.
+  // The public live showcase vault is the exception while it has no
+  // outstanding debt: judges and refreshed browsers must be able to open a
+  // session on the pre-filled address. Live Draw/Repay still require a real
+  // Taurus-signed txHex, the restore pin is not rotated on that reconnect,
+  // and any outstanding debt (or REQUIRE_OWNERSHIP_PROOF) closes the gate.
   // A BIP-322 signature alone proves control of SOME key, not of THIS vault.
   // Ownership counts only when the address is bound to the vault by the
   // operator env binding, the pinned position record, or (live mode) the
@@ -316,12 +322,22 @@ async function postHandler(request: Request) {
       // match the pin and stays 403. (REQUIRE_OWNERSHIP_PROOF above still
       // demands a bound BIP-322 proof when the operator enabled it.)
       const restoreKeyMatches = !demo && matchesRestoreKeyHash(current?.restoreKeyHash, sessionPublicKey);
+      const outstandingDebt = current ? (current.totalDebtUnits ?? current.debtUnits) : 0;
+      // Debt-free public showcase reconnect: a new browser key may open a
+      // session, but connectVault below will not rotate the existing pin.
+      const showcaseReconnect =
+        Boolean(current) &&
+        isLiveMode() &&
+        isPublicLiveShowcaseVault(vaultRef) &&
+        !env.requireOwnershipProof() &&
+        outstandingDebt === 0;
       const requiresOwnershipToRestore =
         current &&
         !demo &&
         !ownershipBound &&
         !restoreKeyMatches &&
-        !hasAdminToken(request);
+        !hasAdminToken(request) &&
+        !showcaseReconnect;
       if (requiresOwnershipToRestore) {
         return forbidden(
           "This vault already has a position on record; connecting to it requires the pinned restore session key, a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record), or an admin token",

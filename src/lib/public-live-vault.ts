@@ -45,3 +45,16 @@ export function publicLiveVaultRef(source: NodeJS.ProcessEnv = process.env): str
   if (!check.ok || check.kind !== "p2tr") return undefined;
   return canonical;
 }
+
+/**
+ * True when `vaultRef` is the public live showcase address the /vault page
+ * pre-fills. Judges reconnect to this vault from fresh browsers; other live
+ * vaults keep the private restore gate.
+ */
+export function isPublicLiveShowcaseVault(
+  vaultRef: string,
+  source: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const published = publicLiveVaultRef(source);
+  return Boolean(published && published === canonicalVaultRef(vaultRef));
+}

@@ -272,9 +272,13 @@ async function ensureLoaded(): Promise<void> {
     loadPromise = (async () => {
       const stored = await db.listPositions();
       if (stored.length === 0) {
-        const seed = seedDemoPosition();
-        await db.savePosition(seed);
-        positions.set(seed.id, structuredClone(seed));
+        // Live mode starts with an empty ledger. Seeding a demo row here
+        // used to copy TACHI_VAULT_REF onto pos_demo_01 with no restore pin.
+        if (!env.liveEnabled()) {
+          const seed = seedDemoPosition();
+          await db.savePosition(seed);
+          positions.set(seed.id, structuredClone(seed));
+        }
       } else {
         await migrateLegacyPositions(stored);
       }

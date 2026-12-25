@@ -481,7 +481,7 @@ export function VaultTerminal({
           setPosition(null);
           setNotice({
             tone: "info",
-            text: "Your signing key is not available in this tab. Reconnect with the same vault. This tab restores its key after a reload; a new tab needs the pinned restore key or a bound BIP-322 ownership proof.",
+            text: "Your signing key is not available in this tab. Reconnect with the same vault. This tab restores its key after a reload. A new tab can reconnect to a debt-free public live vault; an indebted vault needs the pinned restore key or a bound BIP-322 ownership proof.",
           });
           await refresh();
           return;

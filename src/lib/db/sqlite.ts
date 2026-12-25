@@ -18,6 +18,7 @@ import {
   MAX_SEEN_TXS,
   normalizePage,
   seedDemoPosition,
+  shouldSeedDemoPosition,
   validateDatabaseState,
   type PageOptions,
 } from "./storage";
@@ -143,6 +144,7 @@ export class SqliteStorageRepository {
   private async seedIfEmpty(database: DatabaseSyncLike): Promise<void> {
     const positionCount = (database.prepare("SELECT COUNT(*) AS n FROM positions").get() as { n: number }).n;
     if (positionCount > 0) return;
+    if (!shouldSeedDemoPosition()) return;
     const seed = seedDemoPosition();
     database.prepare("INSERT OR REPLACE INTO positions (id, json) VALUES (?, ?)").run(seed.id, JSON.stringify(seed));
   }
