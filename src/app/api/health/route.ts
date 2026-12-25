@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isLiveMode } from "@/lib/tachi";
 import { configReadiness } from "@/lib/tachi/readiness";
 import { env } from "@/lib/config/env";
+import { publicLiveSigningConfig } from "@/lib/tachi/live-signing";
 import { countPositions, countTransitionJournals } from "@/lib/store";
 import { sessionCount } from "@/lib/auth/sessions";
 
@@ -40,6 +41,7 @@ export async function GET() {
       // an orchestrator polls.
       live: (() => {
         const report = configReadiness();
+        const signing = publicLiveSigningConfig();
         return {
           mode: report.mode,
           network: report.network,
@@ -48,6 +50,7 @@ export async function GET() {
           executionReady: report.executionReady,
           blockedBy: report.blocking,
           repayBlockedBy: report.repayBlockedBy,
+          ...(signing ? { signing } : {}),
         };
       })(),
       counts: {

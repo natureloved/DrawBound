@@ -47,6 +47,9 @@ export function txFingerprint(txHex: string): string {
  * A position with a RECONCILE_REQUIRED journal refuses every new live
  * transition until an operator reconciles or resets.
  */
+/** Shared live-mode refusal when the client omitted a signed transaction. */
+export const MISSING_LIVE_TXHEX_REASON = "Live mode requires a real Taurus-signed txHex to broadcast";
+
 export type TransitionOutcome =
   | { ok: true; transition: TachiTransitionReceipt; journalId?: string }
   | {
@@ -56,6 +59,8 @@ export type TransitionOutcome =
       pendingTxHash?: string;
       journalId?: string;
       journaled?: boolean;
+      /** True when live mode refused because the client omitted txHex. */
+      missingTxHex?: boolean;
     };
 
 export function pendingTransitionRef(txHash?: string): string {
@@ -108,7 +113,7 @@ export async function submitLiveTransition(input: {
   }
 
   if (requireTxHexInLiveMode && !transitionInput.txHex) {
-    return { ok: false, reason: "Live mode requires a real Taurus-signed txHex to broadcast" };
+    return { ok: false, reason: MISSING_LIVE_TXHEX_REASON, missingTxHex: true };
   }
 
   const blocking = await blockingJournals(transitionInput.positionId);

@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { isLiveMode } from "@/lib/tachi";
 import { publicLiveVaultRef } from "@/lib/public-live-vault";
+import { publicLiveSigningConfig, type LiveSigningPublicConfig } from "@/lib/tachi/live-signing";
 import { env } from "@/lib/config/env";
 
 /**
@@ -20,6 +21,8 @@ export type VaultConnectConfig = {
   liveVaultRef?: string;
   /** True when live visitors may paste any valid signet P2TR vault. */
   allowAnySignetVault?: boolean;
+  /** Public keys and amount units for browser wallet signing. Never includes secrets. */
+  liveSigning?: LiveSigningPublicConfig;
 };
 
 /**
@@ -34,9 +37,11 @@ export async function readVaultConnectConfig(): Promise<VaultConnectConfig> {
   const live = isLiveMode();
   const liveVaultRef = publicLiveVaultRef();
   const allowAnySignetVault = live && env.allowAnySignetVault() && env.network() !== "mainnet";
+  const liveSigning = publicLiveSigningConfig();
   return {
     live,
     ...(liveVaultRef ? { liveVaultRef } : {}),
     ...(allowAnySignetVault ? { allowAnySignetVault: true } : {}),
+    ...(liveSigning ? { liveSigning } : {}),
   };
 }

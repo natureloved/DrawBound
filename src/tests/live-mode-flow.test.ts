@@ -129,13 +129,14 @@ process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "drawbound-live-flow-"));
 
 import { POST as connectPost } from "@/app/api/wallet/connect/route";
 import { POST as drawPost } from "@/app/api/draw/route";
+import { POST as repayPost } from "@/app/api/repay/route";
 import { GET as healthGet } from "@/app/api/health/route";
 import { clearSessions, SESSION_HEADER } from "@/lib/auth/sessions";
 import { clearRateLimits } from "@/lib/security/rate-limit";
 import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
 import { issuePossessionChallenge } from "@/lib/auth/possession";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
-import { positionIdForVault, resetStore } from "@/lib/store";
+import { getPosition, positionIdForVault, resetStore } from "@/lib/store";
 import { resetTachiAdapterCache } from "@/lib/tachi";
 import { explorerTxUrl, txHashFromTransitionRef } from "@/lib/tachi/explorer";
 import { resetNetworkAttestationCache } from "@/lib/tachi/signet";
@@ -336,6 +337,111 @@ describe("live mode against a stubbed signet daemon", () => {
     expect(result.reason).toMatch(/mempool rejected the transaction \(code=4\): nonce too low/);
     expect(result.receipt.transitionRef ?? "").not.toMatch(/sha256|local/);
     expect(result.position.debtUnits).toBe(0);
+    expect(result.position.state).toBe("FROZEN");
+  });
+
+  it("denies a live draw with no txHex without freezing a healthy position", async () => {
+    const { data, privateKey } = await connectLiveSession();
+    const token = data.sessionToken as string;
+    const positionId = data.position.id as string;
+    expect(data.position.state).toBe("COLLATERALIZED");
+
+    const first = await (
+      await drawPost(
+        jsonRequest(
+          "/api/draw",
+          {
+            amount: 100,
+            nonce: 0,
+            signature: signTransitionRequest(privateKey, { positionId, vaultRef: VAULT, action: "DRAW", amount: 100, nonce: 0 }),
+            txHex: REAL_TX_HEX,
+          },
+          token,
+        ),
+      )
+    ).json();
+    expect(first.decision).toBe("ALLOW");
+    expect(first.position.state).toBe("ACTIVE");
+
+    const missing = await (
+      await drawPost(
+        jsonRequest(
+          "/api/draw",
+          {
+            amount: 100,
+            nonce: 1,
+            signature: signTransitionRequest(privateKey, { positionId, vaultRef: VAULT, action: "DRAW", amount: 100, nonce: 1 }),
+          },
+          token,
+        ),
+      )
+    ).json();
+    expect(missing.decision).toBe("DENY");
+    expect(missing.reason).toMatch(/requires a real Taurus-signed txHex/);
+    expect(missing.position.state).toBe("ACTIVE");
+    expect(missing.receipt.result).toBe("DENY");
+    expect(missing.receipt.resultingState).toBe("ACTIVE");
+    expect((await getPosition(positionId))?.state).toBe("ACTIVE");
+    expect(daemon.calls.filter((call) => call.startsWith("broadcast:")).length).toBe(1);
+
+    const retryHex = `02000000000101${"cd".repeat(80)}`;
+    const retry = await (
+      await drawPost(
+        jsonRequest(
+          "/api/draw",
+          {
+            amount: 100,
+            nonce: 1,
+            signature: signTransitionRequest(privateKey, { positionId, vaultRef: VAULT, action: "DRAW", amount: 100, nonce: 1 }),
+            txHex: retryHex,
+          },
+          token,
+        ),
+      )
+    ).json();
+    expect(retry.decision).toBe("ALLOW");
+    expect(retry.position.state).toBe("ACTIVE");
+    expect(retry.position.debtUnits).toBe(200);
+  });
+
+  it("denies a live repay with no txHex without changing position state", async () => {
+    process.env.LENDER_XONLY_PUBKEY = "22".repeat(32);
+    const { data, privateKey } = await connectLiveSession();
+    const token = data.sessionToken as string;
+    const positionId = data.position.id as string;
+    const drawn = await (
+      await drawPost(
+        jsonRequest(
+          "/api/draw",
+          {
+            amount: 100,
+            nonce: 0,
+            signature: signTransitionRequest(privateKey, { positionId, vaultRef: VAULT, action: "DRAW", amount: 100, nonce: 0 }),
+            txHex: REAL_TX_HEX,
+          },
+          token,
+        ),
+      )
+    ).json();
+    expect(drawn.decision).toBe("ALLOW");
+
+    const missing = await (
+      await repayPost(
+        jsonRequest(
+          "/api/repay",
+          {
+            amount: 100,
+            nonce: 1,
+            signature: signTransitionRequest(privateKey, { positionId, vaultRef: VAULT, action: "REPAY", amount: 100, nonce: 1 }),
+          },
+          token,
+        ),
+      )
+    ).json();
+    expect(missing.decision).toBe("DENY");
+    expect(missing.reason).toMatch(/requires a real Taurus-signed txHex/);
+    expect(missing.position.state).toBe("ACTIVE");
+    expect((await getPosition(positionId))?.state).toBe("ACTIVE");
   });
 
   it("reports live readiness (and what blocks execution) on the health endpoint", async () => {
@@ -351,6 +457,12 @@ describe("live mode against a stubbed signet daemon", () => {
     expect(payload.mode).toBe("live");
     expect(payload.live).toMatchObject({ mode: "live", network: "signet", writesEnabled: true, executionReady: true, expectedChainId: "tachi-signet-1" });
     expect(payload.live.blockedBy).toEqual([]);
+    expect(payload.live.signing).toMatchObject({
+      network: "signet",
+      creditUnitSats: 10,
+      lenderXonlyPubkey: "22".repeat(32),
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/SESSION_SECRET|ADMIN_TOKEN|private/i);
 
     process.env.KILL_SWITCH = "true";
     const blocked = await (await healthGet()).json();
