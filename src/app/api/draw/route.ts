@@ -324,6 +324,15 @@ async function postHandler(request: Request) {
     });
 
     if (!outcome.ok) {
+      // Missing txHex is an input omission, not a covenant or proof breach.
+      // Keep a healthy ACTIVE (or other current) position so the borrower can
+      // paste or wallet-sign a real transaction and retry. Broadcast,
+      // decode, and confirmation failures still freeze as designed.
+      const resultingState = outcome.missingTxHex
+        ? current.state
+        : current.state === "EXITED"
+          ? ("EXITED" as const)
+          : ("FROZEN" as const);
       const receipt = createReceipt({
         id: createReceiptId(),
         positionId: current.id,
@@ -333,14 +342,14 @@ async function postHandler(request: Request) {
         previousState: current.state,
         result: "DENY",
         reason: outcome.reason,
-        resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const),
+        resultingState,
         // The daemon hash, when one exists, is what makes the ambiguous case
         // auditable: it is the transaction to reconcile.
         transitionRef: outcome.pending || outcome.pendingTxHash || outcome.journaled ? pendingTransitionRef(outcome.pendingTxHash) : undefined,
         createdAt: new Date().toISOString(),
       });
-      const frozen: CreditPosition = { ...current, state: current.state === "EXITED" ? "EXITED" : "FROZEN" };
-      await savePosition(frozen);
+      const nextPosition: CreditPosition = { ...current, state: resultingState };
+      if (!outcome.missingTxHex) await savePosition(nextPosition);
       await addReceipt(receipt);
       if (outcome.pending || outcome.pendingTxHash || outcome.journaled) {        await rememberProcessedDraw(fingerprint, receipt);
       }
@@ -348,7 +357,7 @@ async function postHandler(request: Request) {
         decision: "DENY",
         reason: outcome.reason,
         receipt,
-        position: frozen,
+        position: nextPosition,
         ...(outcome.pending || outcome.journaled ? { pendingTxHash: outcome.pendingTxHash, reconcile: true } : {}),
       });
     }

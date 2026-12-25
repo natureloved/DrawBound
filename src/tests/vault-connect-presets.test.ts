@@ -156,7 +156,15 @@ describe("vault page runtime read", () => {
     expect(page).toContain("readVaultConnectConfig");
     expect(page).toContain("liveVaultRef={liveVaultRef}");
     expect(page).toContain("allowAnySignetVault={allowAnySignetVault}");
+    expect(page).toContain("liveSigning={liveSigning}");
     expect(page.includes("\u2014")).toBe(false);
+
+    const terminal = readFileSync(path.join(root, "src/app/vault/vault-terminal.tsx"), "utf8");
+    expect(terminal).toContain("Sign with Taurus Vault");
+    expect(terminal).toContain("TAURUS_VAULT_STORE_URL");
+    expect(terminal).toContain("Paste the real signed transaction hex from the Taurus wallet");
+    expect(terminal.includes("\u2014")).toBe(false);
+    expect(terminal).not.toMatch(/vercel\.app/i);
   });
 });
 

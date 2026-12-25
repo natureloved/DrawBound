@@ -8,6 +8,15 @@ import { explorerTxUrl, txHashFromTransitionRef } from "@/lib/tachi/explorer";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { generateSessionKeypair, sessionKeypairFromPrivate, signCanonical } from "@/lib/wallet/canonical";
 import { signTransitionRequest } from "@/lib/wallet/transition-builder";
+import type { LiveSigningPublicConfig } from "@/lib/tachi/live-signing";
+import {
+  describeTaurusVaultError,
+  getTachiProvider,
+  isTaurusVaultInstalled,
+  livePrincipalSats,
+  signLiveLedgerTransfer,
+  TAURUS_VAULT_STORE_URL,
+} from "@/lib/wallet/taurus-vault";
 import { LogoMark } from "@/components/logo-mark";
 import { ProofSlider } from "@/components/proof-slider";
 import {
@@ -24,8 +33,9 @@ import {
  * public key with the server, and signs every draw/repay/unlock over the
  * canonical message DrawBound:v1:<positionId>:<vaultRef>:<action>:<amount>:<nonce>.
  * The private key never leaves this device. In LIVE mode, actions additionally
- * require a real Taurus-signed txHex pasted into the Advanced box (the server
- * refuses to broadcast anything synthetic).
+ * require a real Taurus-signed txHex: either from the Taurus Vault extension
+ * or pasted into the Advanced box (the server refuses to broadcast anything
+ * synthetic).
  */
 
 /** Position as served, plus optional honesty fields newer APIs may add. */
@@ -297,10 +307,12 @@ export function VaultTerminal({
   initialLive,
   liveVaultRef,
   allowAnySignetVault,
+  liveSigning,
 }: {
   initialLive: boolean;
   liveVaultRef?: string;
   allowAnySignetVault?: boolean;
+  liveSigning?: LiveSigningPublicConfig;
 }) {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [position, setPosition] = useState<PositionView | null>(null);
@@ -329,10 +341,13 @@ export function VaultTerminal({
   const [unlocking, setUnlocking] = useState(false);
   const [ownershipVerified, setOwnershipVerified] = useState(false);
   const [customTxHex, setCustomTxHex] = useState("");
+  const [taurusInstalled, setTaurusInstalled] = useState(false);
+  const [signingWallet, setSigningWallet] = useState(false);
   const [refreshingProof, setRefreshingProof] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(0);
   const [credit, setCredit] = useState<CreditView | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
 
   const isLive = adapterMode === "live";
   // Motion consent: spring-based feedback is replaced by instant state
@@ -343,6 +358,18 @@ export function VaultTerminal({
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 5000);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    noticeRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+  }, [notice, reduced]);
+
+  useEffect(() => {
+    const sync = () => setTaurusInstalled(isTaurusVaultInstalled());
+    sync();
+    window.addEventListener("tachi#initialized", sync);
+    return () => window.removeEventListener("tachi#initialized", sync);
   }, []);
 
   const authHeaders = useCallback(
@@ -851,7 +878,7 @@ export function VaultTerminal({
 
   /** Sign the canonical transition message with the session key and post the action. */
   const submitSigned = useCallback(
-    async (path: string, action: "DRAW" | "REPAY" | "UNLOCK", actionAmount: number) => {
+    async (path: string, action: "DRAW" | "REPAY" | "UNLOCK", actionAmount: number, txHexOverride?: string) => {
       if (!session || !position) {
         setNotice({ tone: "deny", text: "Connect your vault to authorize transitions" });
         return;
@@ -877,7 +904,7 @@ export function VaultTerminal({
         amount: actionAmount,
         nonce,
       });
-      const txHex = customTxHex.trim();
+      const txHex = (txHexOverride ?? customTxHex).trim();
       await run(path, {
         amount: actionAmount,
         nonce,
@@ -886,6 +913,43 @@ export function VaultTerminal({
       });
     },
     [session, position, customTxHex, run],
+  );
+
+  const signWithTaurusVault = useCallback(
+    async (action: "DRAW" | "REPAY", actionAmount: number) => {
+      if (!isLive) return;
+      if (!liveSigning) {
+        setNotice({ tone: "deny", text: "Live signing parameters are unavailable. Reload the page and retry." });
+        return;
+      }
+      if (!getTachiProvider()) {
+        setTaurusInstalled(false);
+        setNotice({
+          tone: "info",
+          text: "Taurus Vault is not installed in this browser. Install the extension, then reload this page, or paste a signed txHex below.",
+        });
+        return;
+      }
+      setSigningWallet(true);
+      setNotice({ tone: "info", text: "Review and confirm the payment in the Taurus Vault popup." });
+      try {
+        const signed = await signLiveLedgerTransfer({
+          action,
+          amountSats: livePrincipalSats(actionAmount, liveSigning.creditUnitSats),
+          feeSats: liveSigning.feeSats,
+          network: liveSigning.network,
+          lenderXonlyPubkey: liveSigning.lenderXonlyPubkey,
+        });
+        setCustomTxHex(signed.txHex);
+        await submitSigned(action === "DRAW" ? "/api/draw" : "/api/repay", action, actionAmount, signed.txHex);
+      } catch (error) {
+        const described = describeTaurusVaultError(error);
+        setNotice({ tone: described.code === "USER_REJECTED" ? "info" : "deny", text: described.message });
+      } finally {
+        setSigningWallet(false);
+      }
+    },
+    [isLive, liveSigning, submitSigned],
   );
 
   const handleDraw = () => {
@@ -1019,7 +1083,7 @@ export function VaultTerminal({
             </h1>
             <p className="text-sm text-[var(--text-muted)] font-light mt-2 max-w-xl">
               {isLive
-                ? "Issue BTC-backed dbSTRC credit against a TAURUS vault. Live transitions need an operator-signed txHex (Advanced box below). This is signet, operator-signed, and not an on-chain token mint."
+                ? "Issue BTC-backed dbSTRC credit against a TAURUS vault. Live transitions need a Taurus-signed txHex from the browser extension or the Advanced box below. This is signet, and not an on-chain token mint."
                 : "Lock BTC, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and timelock path. Transitions are simulated and collateral may be modeled."}
             </p>
           </div>
@@ -1090,11 +1154,12 @@ export function VaultTerminal({
           {notice && (
             <motion.div
               key={notice.text}
+              ref={noticeRef}
               initial={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
               transition={reduced ? { duration: 0.15 } : { type: "spring", stiffness: 320, damping: 28 }}
-              className={`p-4 rounded-xl mb-6 flex items-start gap-3 text-sm font-mono border ${
+              className={`scroll-mt-28 p-4 rounded-xl mb-6 flex items-start gap-3 text-sm font-mono border ${
                 notice.tone === "allow"
                   ? "bg-[rgba(6,118,71,0.1)] border-[var(--proof)] text-[var(--proof-soft)]"
                   : notice.tone === "deny"
@@ -1637,7 +1702,46 @@ export function VaultTerminal({
               </div>
             </div>
 
-            {/* Advanced: operator-signed transaction for LIVE mode */}
+            {/* LIVE wallet signing plus the paste fallback for CLI and mobile */}
+            {isLive ? (
+              <div className="mb-5 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)] space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <span className="text-xs font-mono text-[var(--text-muted)]">
+                    Taurus Vault signing {taurusInstalled ? "(extension detected)" : "(extension not detected)"}
+                  </span>
+                </div>
+                <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
+                  Desktop users can sign a draw or repay in one click. The extension returns a signed txHex; DrawBound still verifies and broadcasts it.
+                  Draw principal is {(liveSigning?.creditUnitSats ?? satsPerUnit).toLocaleString()} sats per credit unit and pays the connected vault user key.
+                  Repay principal pays the configured lender public key
+                  {liveSigning?.lenderXonlyPubkey ? (
+                    <>
+                      {" "}
+                      <code className="break-all text-[var(--gold)]">{liveSigning.lenderXonlyPubkey}</code>
+                    </>
+                  ) : (
+                    " (not configured on this server)"
+                  )}
+                  .
+                </p>
+                {!taurusInstalled ? (
+                  <p className="text-[11px] font-mono text-[var(--text-muted)] leading-relaxed">
+                    Install{" "}
+                    <a
+                      href={TAURUS_VAULT_STORE_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[var(--gold)] underline underline-offset-2"
+                    >
+                      TAURUS Vault from the Chrome Web Store
+                    </a>
+                    , then reload this page. CLI and mobile users can still paste a signed txHex below.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Advanced: pasted transaction for LIVE mode */}
             <div className="mb-5 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)]">
               <div className="flex flex-wrap justify-between items-center mb-2 gap-2">
                 <span className="text-xs font-mono text-[var(--text-muted)]">
@@ -1654,12 +1758,29 @@ export function VaultTerminal({
             </div>
 
             <div className="space-y-3">
+              {isLive ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const drawAmount = Number(amount);
+                    if (!Number.isInteger(drawAmount) || drawAmount <= 0) {
+                      setNotice({ tone: "deny", text: "Draw amount must be a positive whole number of units" });
+                      return;
+                    }
+                    void signWithTaurusVault("DRAW", drawAmount);
+                  }}
+                  disabled={busy || signingWallet || !session || !position || !amount || Number(amount) <= 0 || pastProof}
+                  className="btn-primary w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
+                >
+                  {signingWallet ? "Waiting for Taurus Vault..." : "Sign with Taurus Vault"}
+                </button>
+              ) : null}
               <button
                 onClick={handleDraw}
-                disabled={busy || !session || !position || !amount || Number(amount) <= 0 || pastProof}
-                className="btn-primary w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
+                disabled={busy || signingWallet || !session || !position || !amount || Number(amount) <= 0 || pastProof}
+                className={`${isLive ? "btn-ghost" : "btn-primary"} w-full py-4 rounded-lg text-xs font-mono text-center font-semibold`}
               >
-                {busy ? "Authorizing..." : pastProof ? "Draw past max drawable: refused" : `Authorize draw of ${(amountUnits * satsPerUnit).toLocaleString()} sats →`}
+                {busy ? "Authorizing..." : pastProof ? "Draw past max drawable: refused" : isLive ? `Submit pasted txHex for ${(amountUnits * satsPerUnit).toLocaleString()} sats` : `Authorize draw of ${(amountUnits * satsPerUnit).toLocaleString()} sats →`}
               </button>
               {/* A disabled button with no reason is indistinguishable from a
                   broken one. The user clicks, nothing happens, and there is
@@ -1677,7 +1798,7 @@ export function VaultTerminal({
                 </p>
               )}
               <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
-                <div className="amount-input w-full sm:flex-1 min-w-[150px]">
+                <div className="amount-input w-full sm:flex-1 min-w-[180px]">
                   <input
                     aria-label="Partial repay amount in credit units"
                     inputMode="numeric"
@@ -1693,19 +1814,49 @@ export function VaultTerminal({
                 </div>
                 <button
                   onClick={handlePartialRepay}
-                  disabled={busy || !session || !obligationUnits || !repayAmount}
+                  disabled={busy || signingWallet || !session || !obligationUnits || !repayAmount}
                   className="btn-ghost py-3 px-4 rounded-lg text-xs font-mono text-center flex-1 min-w-[130px]"
                 >
                   Repay amount
                 </button>
                 <button
                   onClick={handleRepay}
-                  disabled={busy || !session || !obligationUnits}
+                  disabled={busy || signingWallet || !session || !obligationUnits}
                   className="btn-ghost py-3 px-4 rounded-lg text-xs font-mono text-center flex-1 min-w-[130px]"
                 >
                   Repay All{obligationUnits ? ` (${obligationUnits})` : ""}
                 </button>
               </div>
+              {isLive ? (
+                <div className="flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const value = Number(repayAmount);
+                      if (!Number.isInteger(value) || value <= 0) {
+                        setNotice({ tone: "deny", text: "Partial repay amount must be a positive whole number of units (repaying 0 is refused)." });
+                        return;
+                      }
+                      void signWithTaurusVault("REPAY", value);
+                    }}
+                    disabled={busy || signingWallet || !session || !obligationUnits || !repayAmount}
+                    className="btn-primary w-full py-3 px-4 rounded-lg text-xs font-mono text-center"
+                  >
+                    {signingWallet ? "Waiting for Taurus Vault..." : "Sign repay with Taurus Vault"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!obligationUnits) return;
+                      void signWithTaurusVault("REPAY", obligationUnits);
+                    }}
+                    disabled={busy || signingWallet || !session || !obligationUnits}
+                    className="btn-primary w-full py-3 px-4 rounded-lg text-xs font-mono text-center"
+                  >
+                    {signingWallet ? "Waiting for Taurus Vault..." : "Sign repay all with Taurus Vault"}
+                  </button>
+                </div>
+              ) : null}
               <div className="grid grid-cols-1 gap-3">
                 <button
                   onClick={handleUnlock}
