@@ -35,6 +35,7 @@ ENV DATA_DIR=/app/.data
 ENV DB_BACKEND=sqlite
 
 RUN addgroup -S nodejs -g 1001 && adduser -S nextjs -u 1001 -G nodejs
+RUN apk add --no-cache su-exec
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
@@ -48,11 +49,12 @@ COPY --from=builder --chown=nextjs:nodejs /oracle-runtime/node_modules/zod ./nod
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/proactive-health.mjs ./scripts/proactive-health.mjs
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/start-container.mjs ./scripts/start-container.mjs
 
-# Render Free has an ephemeral filesystem and no mounted volume. Create the
-# sqlite directory before dropping privileges so the non-root user can write.
+# Render mounts a persistent disk at /app/.data. That mount is root-owned
+# at runtime, so the container starts as root, chowns the disk, then drops
+# privileges to nextjs with su-exec before the app starts. mkdir keeps
+# local docker runs writable when no volume is attached.
 RUN mkdir -p /app/.data && chown nextjs:nodejs /app/.data
 
-USER nextjs
 VOLUME ["/app/.data"]
 EXPOSE 3000
 
@@ -61,4 +63,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 
 # Default path (ENABLE_EMBEDDED_ORACLE unset) still runs Next.js only.
 # Render sets ENABLE_EMBEDDED_ORACLE=true so the same image also hosts the oracle.
-CMD ["node", "scripts/start-container.mjs"]
+CMD ["sh", "-c", "chown -R nextjs:nodejs /app/.data && exec su-exec nextjs:nodejs node scripts/start-container.mjs"]
