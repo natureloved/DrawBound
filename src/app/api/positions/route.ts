@@ -82,7 +82,8 @@ async function getHandler(request: Request) {
           demo,
           sessionPublicKey: session.publicKey,
           ownershipAddress: session.ownershipAddress,
-          restoreKeyHash: demo ? undefined : restoreKeyHashFor(session.publicKey),
+          restoreKeyHash:
+            demo || (isLiveMode() && !session.ownershipVerified) ? undefined : restoreKeyHashFor(session.publicKey),
           collateralBasis: isLiveMode() ? "live-chain-read" : "modeled",
         });
       }

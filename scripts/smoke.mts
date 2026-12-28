@@ -71,7 +71,7 @@ async function main() {
   assert(scoped.position?.id === positionId, "positions GET scoped to session");
 
   res = await j(await fetch(`${BASE}/api/repay`, { method: "POST", headers, body: JSON.stringify({ amount: 100, nonce: 1, signature: sign(msg("REPAY", 100, 1)) }) }));
-  assert(res.decision === "ALLOW" && res.position.debtUnits === 0 && res.position.state === "REPAID", `repay ALLOW from FROZEN, state=${res.position.state}, exit=${res.position.exitStatus}`);
+  assert(res.decision === "ALLOW" && res.position.debtUnits === 0 && res.position.state === "REPAID", `repay ALLOW, state=${res.position.state}, exit=${res.position.exitStatus}`);
 
   res = await j(await fetch(`${BASE}/api/unlock`, { method: "POST", headers, body: JSON.stringify({ amount: 0, nonce: 2, signature: sign(msg("UNLOCK", 0, 2)) }) }));
   assert(res.decision === "ALLOW" && res.position.state === "EXITED", `unlock ALLOW -> ${res.position.state}/${res.position.exitStatus}`);

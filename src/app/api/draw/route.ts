@@ -13,6 +13,7 @@ import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { env } from "@/lib/config/env";
 import { authenticateAction } from "@/lib/auth/action-auth";
 import { matchesRestoreKeyHash, restoreKeyHashFor } from "@/lib/auth/possession";
+import { revokeSessionsForPosition } from "@/lib/auth/sessions";
 import { badRequest, guardRateLimit, withStorageErrorHandling, nonceConflict, readJsonBody, validateTxHexField } from "@/app/api/_lib/http";
 import {
   isPendingReceipt,
@@ -52,6 +53,9 @@ function restorePinForDraw(
   session: { publicKey: string; ownershipVerified: boolean },
 ): string {
   if (
+    // A live ALLOW means the chain accepted a transaction signed by the
+    // vault's own user key, which is the strongest ownership proof there is.
+    isLiveMode() ||
     !position.restoreKeyHash ||
     session.ownershipVerified ||
     matchesRestoreKeyHash(position.restoreKeyHash, session.publicKey)
@@ -177,6 +181,7 @@ async function postHandler(request: Request) {
         });
         await commitTransition(next, receipt, journalIdForFingerprint(fingerprint));
         await rememberProcessedDraw(fingerprint, receipt);
+        if (isLiveMode()) revokeSessionsForPosition(atJournal.id, auth.value.session.token);
         return NextResponse.json({ decision: "ALLOW", receipt, position: next, idempotent: true, reconciled: true });
       }
     } else if (previousReceipt) {
@@ -194,18 +199,13 @@ async function postHandler(request: Request) {
 
     /**
      * Every refusal on this route: record why, return the same envelope.
-     * Resulting state defaults to FROZEN (EXITED stays EXITED); a
-     * state-machine refusal passes its preserved state through so a
-     * rejected draw cannot move UNLOCKABLE/EMPTY/FROZEN positions around.
+     * The state is unchanged unless the covenant says the loan itself is
+     * unhealthy (creditGate returns FROZEN).
      */
     const deny = async (reason: string, proof?: LoanHealthProof, resultingState?: CreditPosition["state"]) => {
-      const preserved =
-        current.state === "EXITED" || current.state === "DEFAULTED" || current.state === "LIQUIDATING"
-          ? current.state
-          : undefined;
       const next: CreditPosition = {
         ...current,
-        state: resultingState ?? preserved ?? "FROZEN",
+        state: resultingState ?? current.state,
       };
       await savePosition(next);
       if (proof) await setProof(current.id, proof);
@@ -272,7 +272,7 @@ async function postHandler(request: Request) {
     }
     const decision = verifyNormalizedProof(freshProof)
       ? creditGate(current, freshProof, amount, nonce)
-      : { allowed: false, reason: "Loan-health proof failed verification", resultingState: current.state === "EXITED" ? ("EXITED" as const) : ("FROZEN" as const) };
+      : { allowed: false, reason: "Loan-health proof failed verification", resultingState: current.state };
 
     if (!decision.allowed) {
       return deny(decision.reason, freshProof, decision.resultingState);
@@ -324,15 +324,11 @@ async function postHandler(request: Request) {
     });
 
     if (!outcome.ok) {
-      // Missing txHex is an input omission, not a covenant or proof breach.
-      // Keep a healthy ACTIVE (or other current) position so the borrower can
-      // paste or wallet-sign a real transaction and retry. Broadcast,
-      // decode, and confirmation failures still freeze as designed.
-      const resultingState = outcome.missingTxHex
-        ? current.state
-        : current.state === "EXITED"
-          ? ("EXITED" as const)
-          : ("FROZEN" as const);
+      // Freeze only when the outcome is unknown: a transaction may be on the
+      // chain and must be reconciled first. A definitive refusal (missing,
+      // undecodable or rejected txHex) moved nothing, so nothing changes.
+      const ambiguous = Boolean(outcome.pending || outcome.pendingTxHash || outcome.journaled);
+      const resultingState = ambiguous ? ("FROZEN" as const) : current.state;
       const receipt = createReceipt({
         id: createReceiptId(),
         positionId: current.id,
@@ -349,7 +345,7 @@ async function postHandler(request: Request) {
         createdAt: new Date().toISOString(),
       });
       const nextPosition: CreditPosition = { ...current, state: resultingState };
-      if (!outcome.missingTxHex) await savePosition(nextPosition);
+      if (ambiguous) await savePosition(nextPosition);
       await addReceipt(receipt);
       if (outcome.pending || outcome.pendingTxHash || outcome.journaled) {        await rememberProcessedDraw(fingerprint, receipt);
       }
@@ -387,6 +383,7 @@ async function postHandler(request: Request) {
     // the receipt documenting it can never disagree.
     await commitTransition(next, receipt, outcome.journalId);
     await rememberProcessedDraw(fingerprint, receipt);
+    if (isLiveMode()) revokeSessionsForPosition(current.id, auth.value.session.token);
     const presented = presentCredit(next, protocolNow());
     return NextResponse.json({
       decision: "ALLOW",

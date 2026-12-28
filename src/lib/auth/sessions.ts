@@ -302,6 +302,22 @@ export function getSession(token: string | null | undefined): Session | undefine
   return session;
 }
 
+/**
+ * End every live session for a position except the claiming session.
+ * Used when a live vault is claimed by a bound ownership proof or by an
+ * on-chain accepted draw, so a browser that connected while the vault was
+ * still unclaimed cannot keep reading or acting after the owner takes it.
+ */
+export function revokeSessionsForPosition(positionId: string, exceptToken?: string): number {
+  let revoked = 0;
+  for (const [token, session] of [...sessions.entries()]) {
+    if (session.positionId !== positionId) continue;
+    if (exceptToken && token === exceptToken) continue;
+    if (revokeSession(token)) revoked += 1;
+  }
+  return revoked;
+}
+
 export function revokeSession(token: string | null | undefined): boolean {
   if (!token) return false;
   // Record this token, and only this token, as revoked, so the stateless

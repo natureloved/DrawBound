@@ -4,7 +4,7 @@ import { connectVault, getPosition, positionIdForVault, withPositionLock, Positi
 import { fetchLiveLoanHealthProof } from "@/lib/proofs/oracle-client";
 import { verifyNormalizedProof } from "@/lib/proofs/verify";
 import { checkVaultRef, isLiveMode } from "@/lib/tachi";
-import { createSession } from "@/lib/auth/sessions";
+import { createSession, revokeSessionsForPosition } from "@/lib/auth/sessions";
 import {
   consumeOwnershipChallenge,
   isP2trAddress,
@@ -323,21 +323,25 @@ async function postHandler(request: Request) {
       // demands a bound BIP-322 proof when the operator enabled it.)
       const restoreKeyMatches = !demo && matchesRestoreKeyHash(current?.restoreKeyHash, sessionPublicKey);
       const outstandingDebt = current ? (current.totalDebtUnits ?? current.debtUnits) : 0;
-      // Debt-free public showcase reconnect: a new browser key may open a
-      // session, but connectVault below will not rotate the existing pin.
-      const showcaseReconnect =
+      // In live mode a vault is unclaimed until someone proves control of it:
+      // a bound BIP-322 proof, or an ALLOW draw (a chain-accepted transaction
+      // signed by the vault key). While it is unclaimed and debt-free, any
+      // browser may open a session, so nobody can squat it by connecting
+      // first. The public showcase vault stays open whenever it has no debt.
+      const claimed = Boolean(current?.restoreKeyHash || current?.ownershipAddress);
+      const openReconnect =
         Boolean(current) &&
         isLiveMode() &&
-        isPublicLiveShowcaseVault(vaultRef) &&
         !env.requireOwnershipProof() &&
-        outstandingDebt === 0;
+        outstandingDebt === 0 &&
+        (!claimed || isPublicLiveShowcaseVault(vaultRef));
       const requiresOwnershipToRestore =
         current &&
         !demo &&
         !ownershipBound &&
         !restoreKeyMatches &&
         !hasAdminToken(request) &&
-        !showcaseReconnect;
+        !openReconnect;
       if (requiresOwnershipToRestore) {
         return forbidden(
           "This vault already has a position on record; connecting to it requires the pinned restore session key, a BIP-322 ownership proof bound to this vault (operator binding or daemon vault record), or an admin token",
@@ -348,10 +352,11 @@ async function postHandler(request: Request) {
         demo,
         sessionPublicKey,
         ownershipAddress: ownershipBound ? ownershipAddress : undefined,
-        // Pin on first connect; a bound ownership proof may rotate the pin
-        // to the owner's new browser key. Demo positions are per-visitor
-        // already and need no restore pin.
-        restoreKeyHash: demo ? undefined : restoreKeyHashFor(sessionPublicKey),
+        // Live: only a bound ownership proof claims the vault at connect.
+        // Fixture: pin on first connect, since no chain signature exists.
+        // Demo positions are per-visitor already and need no restore pin.
+        restoreKeyHash:
+          demo || (isLiveMode() && !ownershipBound) ? undefined : restoreKeyHashFor(sessionPublicKey),
         rotateRestoreKey: ownershipBound,
         collateralBasis,
       });
@@ -362,6 +367,9 @@ async function postHandler(request: Request) {
         ownershipVerified,
         ownershipAddress: ownershipBound ? ownershipAddress : undefined,
       });
+      if (isLiveMode() && ownershipBound) {
+        revokeSessionsForPosition(position.id, session.token);
+      }
       const presented = await observeAndPresent(position, protocolNow());
       return NextResponse.json(
         {

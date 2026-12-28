@@ -131,7 +131,7 @@ import { POST as connectPost } from "@/app/api/wallet/connect/route";
 import { POST as drawPost } from "@/app/api/draw/route";
 import { POST as repayPost } from "@/app/api/repay/route";
 import { GET as healthGet } from "@/app/api/health/route";
-import { clearSessions, SESSION_HEADER } from "@/lib/auth/sessions";
+import { clearSessions, getSession, SESSION_HEADER } from "@/lib/auth/sessions";
 import { clearRateLimits } from "@/lib/security/rate-limit";
 import { generateSessionKeypair, signCanonical } from "@/lib/wallet/canonical";
 import { issuePossessionChallenge } from "@/lib/auth/possession";
@@ -307,6 +307,7 @@ describe("live mode against a stubbed signet daemon", () => {
     expect(first.reconcile).toBe(true);
     expect(first.pendingTxHash).toBe("cafe1234deadbeef0123456789abcdef0123456789abcdef0123456789abcdef");
     expect(first.position.debtUnits).toBe(0);
+    expect(first.position.state).toBe("FROZEN");
     expect(first.receipt.transitionRef).toBe("satvm:live:pending:cafe1234deadbeef0123456789abcdef0123456789abcdef0123456789abcdef");
     // The pending receipt also carries a linkable hash: the banner shows it
     // as the transaction to reconcile on the explorer.
@@ -337,7 +338,7 @@ describe("live mode against a stubbed signet daemon", () => {
     expect(result.reason).toMatch(/mempool rejected the transaction \(code=4\): nonce too low/);
     expect(result.receipt.transitionRef ?? "").not.toMatch(/sha256|local/);
     expect(result.position.debtUnits).toBe(0);
-    expect(result.position.state).toBe("FROZEN");
+    expect(result.position.state).toBe("COLLATERALIZED");
   });
 
   it("denies a live draw with no txHex without freezing a healthy position", async () => {
@@ -473,5 +474,38 @@ describe("live mode against a stubbed signet daemon", () => {
   it("keeps position ids bound to the vault the session connected", async () => {
     const { data } = await connectLiveSession();
     expect(data.position.id).toBe(positionIdForVault(VAULT));
+  });
+
+  it("ends older sessions when a live draw claims the vault", async () => {
+    const first = await connectLiveSession();
+    expect(first.response.status).toBe(200);
+    const second = await connectLiveSession();
+    expect(second.response.status).toBe(200);
+    expect(getSession(first.data.sessionToken as string)).toBeDefined();
+
+    const positionId = second.data.position.id as string;
+    const draw = await (
+      await drawPost(
+        jsonRequest(
+          "/api/draw",
+          {
+            amount: 100,
+            nonce: 0,
+            signature: signTransitionRequest(second.privateKey, {
+              positionId,
+              vaultRef: VAULT,
+              action: "DRAW",
+              amount: 100,
+              nonce: 0,
+            }),
+            txHex: REAL_TX_HEX,
+          },
+          second.data.sessionToken as string,
+        ),
+      )
+    ).json();
+    expect(draw.decision).toBe("ALLOW");
+    expect(getSession(first.data.sessionToken as string)).toBeUndefined();
+    expect(getSession(second.data.sessionToken as string)).toBeDefined();
   });
 });
