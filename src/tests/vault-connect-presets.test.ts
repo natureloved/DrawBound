@@ -175,6 +175,60 @@ describe("vault page runtime read", () => {
   });
 });
 
+describe("live Draw button hierarchy", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const terminal = readFileSync(path.join(root, "src/app/vault/vault-terminal.tsx"), "utf8");
+  const drawControls = terminal.slice(
+    terminal.indexOf("Taurus Vault signing"),
+    terminal.indexOf('aria-label="Partial repay amount in credit units"'),
+  );
+  const repayControls = terminal.slice(terminal.indexOf('aria-label="Partial repay amount in credit units"'));
+  const pasteButtonLabel = "Submit pasted txHex for";
+  const taurusDrawButtonLabel = '{signingWallet ? "Waiting for Taurus Vault..." : "Sign with Taurus Vault"}';
+
+  it("makes Submit pasted txHex the primary live Draw button", () => {
+    const pasteAt = drawControls.indexOf(pasteButtonLabel);
+    const taurusAt = drawControls.indexOf(taurusDrawButtonLabel);
+    expect(pasteAt).toBeGreaterThanOrEqual(0);
+    expect(taurusAt).toBeGreaterThan(pasteAt);
+
+    const pasteButton = drawControls.slice(drawControls.lastIndexOf("<button", pasteAt), pasteAt);
+    expect(pasteButton).toContain("btn-primary");
+    expect(pasteButton).not.toContain("btn-ghost");
+    expect(pasteButton).toContain("onClick={handleDraw}");
+  });
+
+  it("keeps Sign with Taurus Vault as the secondary live Draw button", () => {
+    const taurusAt = drawControls.indexOf(taurusDrawButtonLabel);
+    expect(taurusAt).toBeGreaterThanOrEqual(0);
+    const taurusButton = drawControls.slice(drawControls.lastIndexOf("<button", taurusAt), taurusAt);
+    expect(taurusButton).toContain("btn-ghost");
+    expect(taurusButton).not.toContain("btn-primary");
+    expect(taurusButton).toContain('signWithTaurusVault("DRAW"');
+    expect(drawControls).toContain("Sign with Taurus Vault");
+  });
+
+  it("explains that pasted txHex is the primary live draw path while draws are self-funded", () => {
+    expect(drawControls).toContain("Pasting a signed txHex is the primary live draw path while draws are self-funded");
+    expect(drawControls).toContain("Taurus Vault 1.5.0 refuses self-transfers to the signer&apos;s own key");
+    expect(drawControls.includes("\u2014")).toBe(false);
+    expect(drawControls).not.toMatch(/vercel\.app/i);
+  });
+
+  it("leaves the live Repay Taurus buttons unchanged", () => {
+    expect(repayControls).toContain("Sign repay with Taurus Vault");
+    expect(repayControls).toContain("Sign repay all with Taurus Vault");
+    expect(repayControls).toContain('className="btn-primary w-full py-3 px-4 rounded-lg text-xs font-mono text-center"');
+    expect(repayControls).toContain('signWithTaurusVault("REPAY"');
+    const repayPartialAt = repayControls.indexOf("Sign repay with Taurus Vault");
+    const repayAllAt = repayControls.indexOf("Sign repay all with Taurus Vault");
+    const repayPartialButton = repayControls.slice(repayControls.lastIndexOf("<button", repayPartialAt), repayPartialAt);
+    const repayAllButton = repayControls.slice(repayControls.lastIndexOf("<button", repayAllAt), repayAllAt);
+    expect(repayPartialButton).toContain("btn-primary");
+    expect(repayAllButton).toContain("btn-primary");
+  });
+});
+
 describe("source has no em dash", () => {
   it("keeps U+2014 out of src", () => {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
