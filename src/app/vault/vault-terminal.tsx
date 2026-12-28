@@ -1702,7 +1702,7 @@ export function VaultTerminal({
               </div>
             </div>
 
-            {/* LIVE wallet signing plus the paste fallback for CLI and mobile */}
+            {/* LIVE draw helper: pasted txHex is primary while draws are self-funded */}
             {isLive ? (
               <div className="mb-5 p-4 bg-[#faf7ef] rounded-xl border border-[var(--border-soft)] space-y-3">
                 <div className="flex flex-wrap justify-between items-center gap-2">
@@ -1711,7 +1711,7 @@ export function VaultTerminal({
                   </span>
                 </div>
                 <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
-                  Desktop users can sign a repayment in one click. The Sign with Taurus Vault button stays on Draw, but Taurus Vault 1.5.0 refuses self-transfers, so a draw needs a CLI-signed txHex pasted below when the extension refuses it. DrawBound verifies every txHex before broadcasting it.
+                  Pasting a signed txHex is the primary live draw path while draws are self-funded. Taurus Vault 1.5.0 refuses self-transfers to the signer's own key, so Sign with Taurus Vault stays on Draw as a secondary action. Desktop users can still sign a repayment in one click. DrawBound verifies every txHex before broadcasting it.
                   Draw principal is {(liveSigning?.creditUnitSats ?? satsPerUnit).toLocaleString()} sats per credit unit and pays the connected vault user key.
                   Repay principal pays the configured lender public key
                   {liveSigning?.lenderXonlyPubkey ? (
@@ -1758,6 +1758,13 @@ export function VaultTerminal({
             </div>
 
             <div className="space-y-3">
+              <button
+                onClick={handleDraw}
+                disabled={busy || signingWallet || !session || !position || !amount || Number(amount) <= 0 || pastProof}
+                className="btn-primary w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
+              >
+                {busy ? "Authorizing..." : pastProof ? "Draw past max drawable: refused" : isLive ? `Submit pasted txHex for ${(amountUnits * satsPerUnit).toLocaleString()} sats` : `Authorize draw of ${(amountUnits * satsPerUnit).toLocaleString()} sats →`}
+              </button>
               {isLive ? (
                 <button
                   type="button"
@@ -1770,18 +1777,11 @@ export function VaultTerminal({
                     void signWithTaurusVault("DRAW", drawAmount);
                   }}
                   disabled={busy || signingWallet || !session || !position || !amount || Number(amount) <= 0 || pastProof}
-                  className="btn-primary w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
+                  className="btn-ghost w-full py-4 rounded-lg text-xs font-mono text-center font-semibold"
                 >
                   {signingWallet ? "Waiting for Taurus Vault..." : "Sign with Taurus Vault"}
                 </button>
               ) : null}
-              <button
-                onClick={handleDraw}
-                disabled={busy || signingWallet || !session || !position || !amount || Number(amount) <= 0 || pastProof}
-                className={`${isLive ? "btn-ghost" : "btn-primary"} w-full py-4 rounded-lg text-xs font-mono text-center font-semibold`}
-              >
-                {busy ? "Authorizing..." : pastProof ? "Draw past max drawable: refused" : isLive ? `Submit pasted txHex for ${(amountUnits * satsPerUnit).toLocaleString()} sats` : `Authorize draw of ${(amountUnits * satsPerUnit).toLocaleString()} sats →`}
-              </button>
               {/* A disabled button with no reason is indistinguishable from a
                   broken one. The user clicks, nothing happens, and there is
                   nothing to act on. State why, in words, right where they look. */}
