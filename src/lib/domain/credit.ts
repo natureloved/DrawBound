@@ -16,6 +16,12 @@ export const CREDIT_UNIT_TICKER = "dbSTRC";
 /** Actual/365 day-count, in milliseconds. Integer math only. */
 export const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
+/** Installment and interest-checkpoint length. */
+const PERIOD_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Days after a due date before a missed installment becomes a default. */
+export const INSTALLMENT_GRACE_DAYS = 7;
+
 /** Bitcoin target spacing used only to estimate the CSV window in wall time. */
 export const BLOCK_MS = 10 * 60 * 1000;
 
@@ -298,9 +304,22 @@ export function applyDrawIssuance(
   const principalUnits = (snapped.principalUnits ?? 0) + amount;
   const accruedInterestUnits = snapped.accruedInterestUnits ?? 0;
   const totalDebtUnits = principalUnits + accruedInterestUnits;
+  // Each draw restarts the plan over the periods still ahead, so new
+  // principal is never treated as already overdue.
+  const installmentPlan =
+    loanTerms.scheduleKind === "INSTALLMENT"
+      ? {
+          baseUnits: principalUnits,
+          fromPeriod: Math.min(
+            periodsOf(loanTerms) - 1,
+            Math.max(0, Math.floor((now.getTime() - Date.parse(loanTerms.openedAt)) / (PERIOD_DAYS * DAY_MS))),
+          ),
+        }
+      : undefined;
   return {
     ...snapped,
     loanTerms,
+    installmentPlan,
     // A settled recourse from a previous cycle must not leak its timelock
     // or penalty into the new loan.
     recourse: freshCycle ? undefined : snapped.recourse,
@@ -363,6 +382,7 @@ export function applyRepayment(position: CreditPosition, amount: number, now: Da
       // with a fresh clock instead of inheriting a matured loan. A partial
       // repayment keeps terms, anchor, and remainder untouched.
       loanTerms: cured ? undefined : snapped.loanTerms,
+      installmentPlan: cured ? undefined : snapped.installmentPlan,
       accrualRemainderNumerator: cured ? 0 : snapped.accrualRemainderNumerator,
       lastAccrualAt: cured ? now.toISOString() : snapped.lastAccrualAt,
       recourse,
@@ -370,6 +390,34 @@ export function applyRepayment(position: CreditPosition, amount: number, now: Da
       exitStatus: cured ? "AVAILABLE" : snapped.exitStatus,
     },
   };
+}
+
+function periodsOf(terms: LoanTerms): number {
+  return Math.max(1, Math.ceil(terms.termDays / PERIOD_DAYS));
+}
+
+/** Plan in force; loans stored before plans existed start one from today's principal. */
+function installmentPlanOf(position: CreditPosition): { baseUnits: number; fromPeriod: number } | null {
+  if (position.loanTerms?.scheduleKind !== "INSTALLMENT") return null;
+  return position.installmentPlan ?? { baseUnits: position.principalUnits ?? 0, fromPeriod: 0 };
+}
+
+/**
+ * Principal that should have been repaid by now but was not, after the
+ * grace period. Loans without a recorded plan are never defaulted here:
+ * their original principal is unknown.
+ */
+export function installmentArrearsUnits(position: CreditPosition, now: Date): number {
+  const terms = position.loanTerms;
+  const plan = position.installmentPlan;
+  if (!terms || !plan || terms.scheduleKind !== "INSTALLMENT") return 0;
+  const months = periodsOf(terms);
+  const elapsedDays = (now.getTime() - Date.parse(terms.openedAt)) / DAY_MS - INSTALLMENT_GRACE_DAYS;
+  const due = Math.min(months - 1, Math.floor(elapsedDays / PERIOD_DAYS)) - plan.fromPeriod;
+  if (due <= 0) return 0;
+  const required = Math.floor(plan.baseUnits / (months - plan.fromPeriod)) * due;
+  const repaid = plan.baseUnits - (position.principalUnits ?? 0);
+  return Math.max(0, required - repaid);
 }
 
 function addDays(iso: string, days: number): string {
@@ -385,7 +433,7 @@ function interestForPeriod(principal: number, rateBps: number, days: number): nu
 /**
  * Deterministic repayment schedule from locked terms and current balances.
  * Bullet loans show monthly interest checkpoints plus a maturity balloon.
- * Installment loans split remaining principal evenly across remaining months.
+ * Installment loans follow the plan set at the last draw, oldest part first.
  */
 export function repaymentSchedule(position: CreditPosition, now: Date): RepaymentScheduleItem[] {
   const live = withLiveAccrual(position, now);
@@ -393,7 +441,7 @@ export function repaymentSchedule(position: CreditPosition, now: Date): Repaymen
   if (!terms || (live.principalUnits ?? 0) + (live.accruedInterestUnits ?? 0) === 0) return [];
   const items: RepaymentScheduleItem[] = [];
   const opened = terms.openedAt;
-  const months = Math.max(1, Math.ceil(terms.termDays / 30));
+  const months = periodsOf(terms);
   if (terms.scheduleKind === "BULLET") {
     for (let i = 1; i < months; i += 1) {
       const dueAt = addDays(opened, Math.min(terms.termDays, i * 30));
@@ -421,17 +469,29 @@ export function repaymentSchedule(position: CreditPosition, now: Date): Repaymen
     return items;
   }
 
-  const remainingPrincipal = live.principalUnits ?? 0;
-  const base = Math.floor(remainingPrincipal / months);
-  let allocated = 0;
-  for (let i = 1; i <= months; i += 1) {
-    const dueAt = i === months ? terms.maturityAt : addDays(opened, Math.min(terms.termDays, i * 30));
-    const principalDueUnits = i === months ? remainingPrincipal - allocated : base;
-    allocated += principalDueUnits;
-    const interestDueUnits =
-      i === 1
-        ? (live.accruedInterestUnits ?? 0) + interestForPeriod(remainingPrincipal, terms.interestRateBps, 30)
-        : interestForPeriod(remainingPrincipal - (allocated - principalDueUnits), terms.interestRateBps, 30);
+  const plan = installmentPlanOf(live)!;
+  const parts = months - plan.fromPeriod;
+  // Principal already repaid is credited to the oldest installments first.
+  let credit = Math.max(0, plan.baseUnits - (live.principalUnits ?? 0));
+  let outstandingPrincipal = live.principalUnits ?? 0;
+  let interestCarried = live.accruedInterestUnits ?? 0;
+  for (let i = plan.fromPeriod + 1; i <= months; i += 1) {
+    const dueAt = i === months ? terms.maturityAt : addDays(opened, i * PERIOD_DAYS);
+    const planned = i === months
+      ? plan.baseUnits - Math.floor(plan.baseUnits / parts) * (parts - 1)
+      : Math.floor(plan.baseUnits / parts);
+    const covered = Math.min(credit, planned);
+    credit -= covered;
+    const principalDueUnits = planned - covered;
+    const past = Date.parse(dueAt) <= now.getTime();
+    const paid = planned > 0 && principalDueUnits === 0;
+    // Accrued interest is owed with the first unpaid installment; later rows
+    // are estimates on the principal that would still be outstanding.
+    const interestDueUnits = paid
+      ? 0
+      : interestCarried + (past ? 0 : interestForPeriod(outstandingPrincipal, terms.interestRateBps, PERIOD_DAYS));
+    if (!paid) interestCarried = 0;
+    outstandingPrincipal -= principalDueUnits;
     items.push({
       index: i,
       kind: "INSTALLMENT",
@@ -439,7 +499,7 @@ export function repaymentSchedule(position: CreditPosition, now: Date): Repaymen
       principalDueUnits,
       interestDueUnits,
       totalDueUnits: principalDueUnits + interestDueUnits,
-      status: Date.parse(dueAt) <= now.getTime() ? "DUE" : "SCHEDULED",
+      status: paid ? "PAID" : past ? "DUE" : "SCHEDULED",
     });
   }
   return items;
@@ -472,6 +532,7 @@ export function evaluateDefaultTrigger(position: CreditPosition, now: Date): Def
   const live = withLiveAccrual(position, now);
   if ((live.totalDebtUnits ?? 0) <= 0) return null;
   if (live.loanTerms && Date.parse(live.loanTerms.maturityAt) <= now.getTime()) return "MATURITY";
+  if (installmentArrearsUnits(live, now) > 0) return "MISSED_PAYMENT";
   if (healthBpsFor(live, now) < liquidationHealthBps()) return "HEALTH";
   return null;
 }
@@ -546,7 +607,9 @@ export function applyDefaultIfNeeded(position: CreditPosition, now: Date): { pos
     reason:
       trigger === "MATURITY"
         ? `Loan matured at ${live.loanTerms?.maturityAt} with ${live.totalDebtUnits} dbSTRC units unpaid`
-        : `Loan health ${healthBpsFor(live, now)} bps breached the ${liquidationHealthBps()} bps liquidation threshold`,
+        : trigger === "MISSED_PAYMENT"
+          ? `Installments are ${installmentArrearsUnits(live, now)} dbSTRC units behind after the ${INSTALLMENT_GRACE_DAYS}-day grace period`
+          : `Loan health ${healthBpsFor(live, now)} bps breached the ${liquidationHealthBps()} bps liquidation threshold`,
   };
 }
 

@@ -1083,7 +1083,7 @@ export function VaultTerminal({
             </h1>
             <p className="text-sm text-[var(--text-muted)] font-light mt-2 max-w-xl">
               {isLive
-                ? "Issue BTC-backed dbSTRC credit against a TAURUS vault. Live transitions need a Taurus-signed txHex from the browser extension or the Advanced box below. This is signet, and not an on-chain token mint."
+                ? "Issue BTC-backed dbSTRC credit against a TAURUS vault. Live repay can be signed in the Taurus Vault extension. Taurus Vault 1.5.0 refuses self-transfers, so a live draw still needs a signed txHex pasted in the Advanced box when the extension refuses it. This is signet, and not an on-chain token mint."
                 : "Lock BTC, issue dbSTRC credit units, accrue fixed-rate interest, repay, or follow the default and timelock path. Transitions are simulated and collateral may be modeled."}
             </p>
           </div>
@@ -1589,7 +1589,7 @@ export function VaultTerminal({
                 <div className="space-y-2 max-h-[280px] overflow-y-auto">
                   {credit.schedule.map((item) => (
                     <div key={item.index} className="flex justify-between gap-3 text-xs font-mono border-b border-[var(--border-soft)] pb-2">
-                      <span>{item.kind} · {formatDate(item.dueAt)}</span>
+                      <span>{item.kind} · {formatDate(item.dueAt)} · {item.status}</span>
                       <span>{item.principalDueUnits}p + {item.interestDueUnits}i = {item.totalDueUnits}</span>
                     </div>
                   ))}
@@ -1711,7 +1711,7 @@ export function VaultTerminal({
                   </span>
                 </div>
                 <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
-                  Desktop users can sign a draw or repay in one click. The extension returns a signed txHex; DrawBound still verifies and broadcasts it.
+                  Desktop users can sign a repayment in one click. The Sign with Taurus Vault button stays on Draw, but Taurus Vault 1.5.0 refuses self-transfers, so a draw needs a CLI-signed txHex pasted below when the extension refuses it. DrawBound verifies every txHex before broadcasting it.
                   Draw principal is {(liveSigning?.creditUnitSats ?? satsPerUnit).toLocaleString()} sats per credit unit and pays the connected vault user key.
                   Repay principal pays the configured lender public key
                   {liveSigning?.lenderXonlyPubkey ? (

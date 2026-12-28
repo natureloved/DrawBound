@@ -11,7 +11,7 @@ export type CreditState =
   | "EXITED";
 
 export type ScheduleKind = "BULLET" | "INSTALLMENT";
-export type DefaultTrigger = "MATURITY" | "HEALTH";
+export type DefaultTrigger = "MATURITY" | "HEALTH" | "MISSED_PAYMENT";
 export type RecourseStatus = "OPEN" | "SETTLED";
 export type TimelockStatus = "LOCKED" | "COUNTDOWN" | "AVAILABLE" | "EXITED";
 
@@ -124,6 +124,11 @@ export interface CreditPosition {
   /** Ledger ticker; DrawBound issues dbSTRC units, not an on-chain token. */
   creditUnit?: "dbSTRC";
   loanTerms?: LoanTerms;
+  /**
+   * What an INSTALLMENT loan has promised to repay: `baseUnits` of principal
+   * in equal parts over the periods after `fromPeriod`. Reset by every draw.
+   */
+  installmentPlan?: { baseUnits: number; fromPeriod: number };
   lastAccrualAt?: string;
   /**
    * Fractional-interest remainder carried across accrual snapshots, as the
@@ -145,12 +150,13 @@ export interface CreditPosition {
   /** BIP-322 ownership address bound to this vault (env, daemon vault record, or admin pin). */
   ownershipAddress?: string;
   /**
-   * SHA-256 of the session public key pinned on first connect (re-pinned to
-   * the drawing session on an ALLOW draw, rotated only by a bound ownership
-   * proof). Presenting that key with a fresh possession proof restores an
-   * indebted position after a reload without an admin token. Only the hash
-   * is stored, so a position read never hands out the restore key itself;
-   * possession of the private key is still proven at connect.
+   * SHA-256 of the session public key. Fixture mode pins it on first connect.
+   * Live mode pins it only after a bound ownership proof or an ALLOW draw
+   * signed by the vault key. Rotated only by a bound ownership proof.
+   * Presenting that key with a fresh possession proof restores a claimed
+   * position after a reload without an admin token. Only the hash is stored,
+   * so a position read never hands out the restore key itself; possession of
+   * the private key is still proven at connect.
    */
   restoreKeyHash?: string;
   /** Provenance of collateralSats; "modeled" must be labeled as such. */

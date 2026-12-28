@@ -172,6 +172,10 @@ async function postHandler(request: Request) {
     return NextResponse.json({ decision: "DENY", reason: receipt.reason, receipt, position: current });
   }
 
+  // Nothing owed means nothing to repay. Allowing it used to advance the
+  // nonce and thaw a frozen position, which could strand a pending draw.
+  if (repayable === 0) return badRequest("No outstanding debt to repay");
+
   // Compute and assert the post-repay position BEFORE broadcast.
   const next = applyRepay(current, amount);
   try {

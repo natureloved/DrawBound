@@ -290,7 +290,7 @@ export function LandingPage({ live }: { live: boolean }) {
               <h3 className="font-display text-xl font-medium mb-2">Issue dbSTRC</h3>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
                 Draws issue dbSTRC credit units against locked sats, up to the max drawable at the health floor, with a
-                fixed APR and maturity chosen at first issuance.
+                fixed APR and maturity set by the operator and shown before the first draw.
               </p>
             </div>
 

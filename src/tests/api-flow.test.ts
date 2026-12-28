@@ -168,12 +168,22 @@ describe("authenticated API flow (fixture mode)", () => {
     expect(receipts.json.receipts?.every((r) => r.positionId === signer.positionId)).toBe(true);
   });
 
-  it("denies a draw that exceeds the credit limit and freezes the position", async () => {
+  it("denies a draw that exceeds the credit limit without changing the position", async () => {
     const signer = await makeSigner("tb1pintegrationvaultcccc");
     const res = await call(drawPost, req("/api/draw", { token: signer.token, body: signedBody(signer, "DRAW", 10000, 0) }));
     expect(res.json.decision).toBe("DENY");
     expect(res.json.reason).toMatch(/exceeds credit limit/i);
-    expect(res.json.position?.state).toBe("FROZEN");
+    expect(res.json.position?.state).toBe("COLLATERALIZED");
+  });
+
+  it("refuses a positive repay when nothing is owed without advancing the nonce", async () => {
+    const signer = await makeSigner("tb1pintegrationvaultffff");
+    const res = await call(repayPost, req("/api/repay", { token: signer.token, body: signedBody(signer, "REPAY", 10, 0) }));
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.json)).toMatch(/No outstanding debt to repay/);
+    const positions = await call(positionsGet, req("/api/positions", { method: "GET", token: signer.token }));
+    expect(positions.json.position?.nonce).toBe(0);
+    expect(positions.json.position?.state).toBe("COLLATERALIZED");
   });
 
   it("scopes positions per session", async () => {

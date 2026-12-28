@@ -58,8 +58,8 @@ process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "drawbound-live-reconnect
 import { POST as connectPost } from "@/app/api/wallet/connect/route";
 import { POST as drawPost } from "@/app/api/draw/route";
 import { GET as healthGet } from "@/app/api/health/route";
-import { issuePossessionChallenge } from "@/lib/auth/possession";
-import { clearSessions, SESSION_HEADER } from "@/lib/auth/sessions";
+import { issuePossessionChallenge, restoreKeyHashFor } from "@/lib/auth/possession";
+import { clearSessions, getSession, SESSION_HEADER } from "@/lib/auth/sessions";
 import { seedDemoPosition } from "@/lib/db/storage";
 import { clearRateLimits } from "@/lib/security/rate-limit";
 import { getPosition, listPositions, positionIdForVault, resetStore, savePosition } from "@/lib/store";
@@ -145,15 +145,14 @@ describe("live public Signet vault reconnect", () => {
     const first = await connect(VAULT);
     expect(first.response.status).toBe(200);
     expect(first.data.ok).toBe(true);
-    const firstPin = (first.data.position as { restoreKeyHash?: string }).restoreKeyHash;
-    expect(firstPin).toMatch(/^[0-9a-f]{64}$/);
+    // Connecting proves nothing about ownership, so it claims nothing.
+    expect((first.data.position as { restoreKeyHash?: string }).restoreKeyHash).toBeUndefined();
 
     const second = await connect(VAULT);
     expect(second.response.status).toBe(200);
     expect(second.data.restored).toBe(true);
     expect((second.data.position as { id: string }).id).toBe((first.data.position as { id: string }).id);
-    // A later visitor must not steal the restore pin.
-    expect((second.data.position as { restoreKeyHash?: string }).restoreKeyHash).toBe(firstPin);
+    expect((second.data.position as { restoreKeyHash?: string }).restoreKeyHash).toBeUndefined();
 
     const refreshed = await connect(VAULT);
     expect(refreshed.response.status).toBe(200);
@@ -163,7 +162,7 @@ describe("live public Signet vault reconnect", () => {
     const owner = await connect(VAULT);
     expect(owner.response.status).toBe(200);
     const position = await getPosition((owner.data.position as { id: string }).id);
-    await savePosition({ ...position!, debtUnits: 50, principalUnits: 50, totalDebtUnits: 50, state: "ACTIVE" });
+    await savePosition({ ...position!, debtUnits: 50, principalUnits: 50, totalDebtUnits: 50, state: "ACTIVE", restoreKeyHash: restoreKeyHashFor(owner.kp.publicKey) });
 
     const stranger = await connect(VAULT);
     expect(stranger.response.status).toBe(403);
@@ -175,11 +174,27 @@ describe("live public Signet vault reconnect", () => {
     expect((restored.data.position as { debtUnits: number }).debtUnits).toBe(50);
   });
 
-  it("still refuses a stranger on a debt-free non-showcase live vault", async () => {
+  it("does not let the first visitor squat an unclaimed live vault", async () => {
     const first = await connect(OTHER_VAULT);
     expect(first.response.status).toBe(200);
-    const stranger = await connect(OTHER_VAULT);
-    expect(stranger.response.status).toBe(403);
+    const second = await connect(OTHER_VAULT);
+    expect(second.response.status).toBe(200);
+  });
+
+  it("refuses a stranger on a claimed non-showcase live vault even without debt", async () => {
+    const owner = await connect(OTHER_VAULT);
+    const position = await getPosition((owner.data.position as { id: string }).id);
+    await savePosition({ ...position!, restoreKeyHash: restoreKeyHashFor(owner.kp.publicKey) });
+    expect((await connect(OTHER_VAULT)).response.status).toBe(403);
+    expect((await connect(OTHER_VAULT, owner.kp)).response.status).toBe(200);
+  });
+
+  it("keeps a debt-free showcase vault open after a later visitor connects", async () => {
+    const first = await connect(VAULT);
+    expect(first.response.status).toBe(200);
+    const second = await connect(VAULT);
+    expect(second.response.status).toBe(200);
+    expect(getSession(first.data.sessionToken as string)).toBeDefined();
   });
 
   it("still requires a bound ownership proof when REQUIRE_OWNERSHIP_PROOF is enabled", async () => {

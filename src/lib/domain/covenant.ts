@@ -120,18 +120,9 @@ export function evaluateDraw({
   expectedNetwork = env.network(),
   expectedCovenantVersion = "drawbound-v1",
 }: CovenantInput): CovenantDecision {
-  // EXITED is absorbing: a denial must never move an exited position back to
-  // FROZEN (which permits repay/unlock and, via later transitions, reopening).
+  // A refused request changes nothing. Bad input, a stale proof or a too-large
+  // amount says nothing about the loan, so it must not freeze it.
   const deny = (reason: string): CovenantDecision => ({
-    allowed: false,
-    reason,
-    resultingState: position.state === "EXITED" ? "EXITED" : "FROZEN",
-  });
-  // A state-machine refusal preserves the current state instead of freezing:
-  // FROZEN stays FROZEN (repay/unlock remain reachable), UNLOCKABLE stays
-  // UNLOCKABLE, EMPTY stays EMPTY. Freezing here would let a rejected draw
-  // attempt move a position backwards through the lifecycle.
-  const denyPreservingState = (reason: string): CovenantDecision => ({
     allowed: false,
     reason,
     resultingState: position.state,
@@ -141,7 +132,7 @@ export function evaluateDraw({
   // State machine is enforced at the gate, not just documented: FROZEN,
   // EMPTY and UNLOCKABLE positions cannot open new credit.
   if (!canTransition(position.state, "DRAW")) {
-    return denyPreservingState(`Position state ${position.state} does not permit DRAW`);
+    return deny(`Position state ${position.state} does not permit DRAW`);
   }
   if (requestedAmount <= 0 || !Number.isInteger(requestedAmount)) return deny("Amount must be a positive whole unit");
 
@@ -169,7 +160,15 @@ export function evaluateDraw({
   if (proof.network !== expectedNetwork) return deny("Proof network is not allowlisted");
   if (proof.covenantVersion !== expectedCovenantVersion) return deny("Covenant version mismatch");
   if (new Date(proof.expiresAt).getTime() <= now.getTime()) return deny("Proof is stale");
-  if (proof.healthBps < position.minHealthBps) return deny("Loan health is below covenant threshold");
+  if (proof.healthBps < position.minHealthBps) {
+    // The one refusal that describes the loan itself: outstanding debt is
+    // under-collateralized, so freeze it. Repay stays available.
+    return {
+      allowed: false,
+      reason: "Loan health is below covenant threshold",
+      resultingState: outstanding > 0 ? "FROZEN" : position.state,
+    };
+  }
 
   // Post-draw health: the proof attests health at CURRENT debt, so checking
   // it alone lets a draw take the position to 100% LTV (the full credit
@@ -183,7 +182,7 @@ export function evaluateDraw({
     // Asking for more than capacity is not an unhealthy position: the
     // current debt already cleared the floor above. Preserve state so a
     // too-large request cannot freeze (and thereby brick) a healthy loan.
-    return denyPreservingState(
+    return deny(
       `Requested amount exceeds maximum draw of ${maxDrawUnits(position)} units at the ` +
         `${position.minHealthBps} bps health floor (post-draw health would be ` +
         `${postDrawHealthBps(position, requestedAmount)} bps)`,
@@ -212,7 +211,7 @@ export function evaluateDraw({
     if (scaledNumerator <= floorNumerator) {
       // Current health cleared the floor; only the requested size breaches
       // it under the oracle valuation. Preserve state (see max-draw denial).
-      return denyPreservingState("Post-draw loan health is below covenant threshold");
+      return deny("Post-draw loan health is below covenant threshold");
     }
   }
 
