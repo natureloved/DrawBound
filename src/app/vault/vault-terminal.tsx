@@ -25,6 +25,11 @@ import {
   showConnectedFixtureDemoSwitch,
   VaultConnectPresets,
 } from "./connect-presets";
+import {
+  DRAW_PRESET_UNITS,
+  liveSignetDrawCapHelperText,
+  liveSignetDrawOffer,
+} from "@/lib/live-draw-cap";
 
 /**
  * Vault terminal: self-custodial session flow.
@@ -308,16 +313,22 @@ export function VaultTerminal({
   liveVaultRef,
   allowAnySignetVault,
   liveSigning,
+  initialNetwork,
+  initialMaxTestSats,
 }: {
   initialLive: boolean;
   liveVaultRef?: string;
   allowAnySignetVault?: boolean;
   liveSigning?: LiveSigningPublicConfig;
+  initialNetwork?: string;
+  initialMaxTestSats?: number;
 }) {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [position, setPosition] = useState<PositionView | null>(null);
   const [receipts, setReceipts] = useState<DecisionReceipt[]>([]);
   const [adapterMode, setAdapterMode] = useState(initialLive ? "live" : "fixture");
+  const [network, setNetwork] = useState(initialNetwork ?? liveSigning?.network ?? "signet");
+  const [maxTestSats, setMaxTestSats] = useState(initialMaxTestSats ?? 5000);
   const [amount, setAmount] = useState("100");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "allow" | "deny" | "info"; text: string; txHash?: string } | null>(null);
@@ -432,10 +443,16 @@ export function VaultTerminal({
     let cancelled = false;
     void fetch("/api/health", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
-      .then((payload: { mode?: string } | null) => {
+      .then((payload: { mode?: string; network?: string; policy?: { maxTestSats?: number } } | null) => {
         if (cancelled || !payload) return;
         if (payload.mode === "live" || payload.mode === "fixture") {
           setAdapterMode(payload.mode);
+        }
+        if (typeof payload.network === "string" && payload.network.length > 0) {
+          setNetwork(payload.network);
+        }
+        if (typeof payload.policy?.maxTestSats === "number" && Number.isInteger(payload.policy.maxTestSats) && payload.policy.maxTestSats > 0) {
+          setMaxTestSats(payload.policy.maxTestSats);
         }
       })
       .catch(() => {
@@ -959,6 +976,22 @@ export function VaultTerminal({
       setNotice({ tone: "deny", text: "Draw amount must be a positive whole number of units" });
       return;
     }
+    const creditUnitSats = position.creditUnitSats ?? session?.creditUnitSats ?? liveSigning?.creditUnitSats ?? 10;
+    const offer = liveSignetDrawOffer({
+      healthMaxDrawable: maxDrawableUnits(position, creditUnitSats),
+      amountUnits: drawAmount,
+      live: isLive,
+      network,
+      maxTestSats,
+      creditUnitSats,
+    });
+    if (offer.capUnits != null && drawAmount > offer.capUnits) {
+      setNotice({
+        tone: "deny",
+        text: liveSignetDrawCapHelperText(offer.capUnits, maxTestSats, creditUnitSats),
+      });
+      return;
+    }
     void submitSigned("/api/draw", "DRAW", drawAmount);
   };
 
@@ -996,19 +1029,32 @@ export function VaultTerminal({
   const amountUnits = Number(amount) || 0;
   // Sats per credit unit: API field when present, else the covenant default
   // (DEFAULT_COLLATERAL_SATS_PER_UNIT = 10 in covenant.ts).
-  const satsPerUnit = position?.creditUnitSats ?? session?.creditUnitSats ?? 10;
+  const satsPerUnit = position?.creditUnitSats ?? session?.creditUnitSats ?? liveSigning?.creditUnitSats ?? 10;
   const healthFloorPct = position ? position.minHealthBps / 100 : null;
   // N2: ceiling is max drawable at the health floor, not creditLimit - debt.
-  const maxDrawable = position ? maxDrawableUnits(position, satsPerUnit) : 0;
+  // Live signet also caps each draw at floor(MAX_TEST_SATS / CREDIT_UNIT_SATS).
+  const healthMaxDrawable = position ? maxDrawableUnits(position, satsPerUnit) : 0;
+  const drawOffer = liveSignetDrawOffer({
+    healthMaxDrawable,
+    amountUnits,
+    live: isLive,
+    network,
+    maxTestSats,
+    creditUnitSats: satsPerUnit,
+    presets: DRAW_PRESET_UNITS,
+  });
+  const maxDrawable = position ? drawOffer.maxDrawable : 0;
+  const liveDrawCapUnits = drawOffer.capUnits;
   const pastProof = Boolean(position) && amountUnits > maxDrawable;
   const obligationUnits = position ? (position.totalDebtUnits ?? position.debtUnits) : 0;
   const healthAfterBps =
     position && obligationUnits + amountUnits > 0
       ? Math.round((position.collateralSats / ((obligationUnits + amountUnits) * satsPerUnit)) * 10000)
       : null;
-  const sliderMaxUnits = position
-    ? Math.max(maxDrawable + 10, Math.ceil((maxDrawable * 1.25) / 10) * 10, amountUnits)
-    : Math.max(amountUnits, 100);
+  const sliderMaxUnits = position ? drawOffer.sliderMaxUnits : Math.max(amountUnits, 100);
+  const drawPresets = drawOffer.presets;
+  const liveDrawCapNote =
+    liveDrawCapUnits != null ? liveSignetDrawCapHelperText(liveDrawCapUnits, maxTestSats, satsPerUnit) : null;
   // Modeled-collateral honesty (P1-5): prefer explicit API fields; otherwise
   // derive from fixture mode + locked-vs-collateral mismatch / demo flag.
   const lockedSatsKnown = position?.lockedSats ?? session?.lockedSats ?? null;
@@ -1644,7 +1690,7 @@ export function VaultTerminal({
                   <span>UNITS</span>
                 </div>
                 <div className="flex gap-2 mt-2.5">
-                  {[50, 100, 250].map((val) => (
+                  {drawPresets.map((val) => (
                     <button key={val} onClick={() => setAmount(String(val))} disabled={!position} aria-label={`Draw ${val} credit units`} className="btn-ghost px-3 py-1.5 rounded-md text-xs font-mono flex-1">
                       {val}
                     </button>
@@ -1680,6 +1726,11 @@ export function VaultTerminal({
                       ? `Refused: ${(amountUnits * satsPerUnit).toLocaleString()} sats is past the max drawable of ${maxDrawable.toLocaleString()} units at ${healthFloorPct}% health.`
                       : `${(amountUnits * satsPerUnit).toLocaleString()} sats = ${amountUnits.toLocaleString()} units${healthAfterBps ? ` · health after draw ${formatHealth(healthAfterBps)}` : ""} · max drawable ${maxDrawable.toLocaleString()} units`}
                 </p>
+                {liveDrawCapNote ? (
+                  <p className="gate-msg" role="note">
+                    {liveDrawCapNote}
+                  </p>
+                ) : null}
               </div>
 
               <div className="space-y-2.5 sm:space-y-3 bg-[#faf7ef] p-4 rounded-xl border border-[var(--border-soft)] flex flex-col justify-center">

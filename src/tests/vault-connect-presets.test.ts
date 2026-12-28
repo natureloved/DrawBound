@@ -164,6 +164,8 @@ describe("vault page runtime read", () => {
     expect(page).toContain("liveVaultRef={liveVaultRef}");
     expect(page).toContain("allowAnySignetVault={allowAnySignetVault}");
     expect(page).toContain("liveSigning={liveSigning}");
+    expect(page).toContain("initialMaxTestSats={maxTestSats}");
+    expect(page).toContain("initialNetwork={network}");
     expect(page.includes("\u2014")).toBe(false);
 
     const terminal = readFileSync(path.join(root, "src/app/vault/vault-terminal.tsx"), "utf8");

@@ -11,6 +11,7 @@ import { buildDemoTransition, isSyntheticTransition } from "@/lib/wallet/transit
 const VAULT = "tb1p9kkv8c66zf8qsz9kd9nq2n3fxrytcrde8cae8qzu9ahwlfv92fyqa4mzx3";
 /** Valid mainnet (bc1p) P2TR address, must never be accepted for signet. */
 const MAINNET_VAULT = "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297";
+const LENDER = "33".repeat(32);
 
 /** A plausibly-sized serialized transaction (>= 120 hex chars, even length). */
 const REAL_TX_HEX = `02000000000101${"ab".repeat(80)}`;
@@ -130,6 +131,7 @@ describe("LiveTachiAdapter", () => {
       "LIVE_REQUIRE_CHAIN_ATTESTATION",
       "LIVE_REQUIRE_CHAIN_READ",
       "TACHI_EXPECTED_CHAIN_ID",
+      "LENDER_XONLY_PUBKEY",
     ]) {
       delete process.env[key];
     }
@@ -252,6 +254,46 @@ describe("LiveTachiAdapter", () => {
         adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 1000, txHex: REAL_TX_HEX, vaultRef: VAULT }),
       ).rejects.toThrow(/above MAX_TEST_SATS=5000/);
       expect(calls).toHaveLength(0);
+    });
+
+    it("refuses a 501-unit live draw above MAX_TEST_SATS", async () => {
+      const { adapter, calls } = adapterFor({});
+      // 501 units × 10 sats/unit = 5,010 sats, above the 5,000-sat test cap.
+      await expect(
+        adapter.submitCreditTransition({ positionId: "pos_1", action: "DRAW", amount: 501, txHex: REAL_TX_HEX, vaultRef: VAULT }),
+      ).rejects.toThrow(/above MAX_TEST_SATS=5000/);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("does not refuse a 501-unit live repay with the MAX_TEST_SATS cap", async () => {
+      process.env.LENDER_XONLY_PUBKEY = LENDER;
+      const { adapter, calls } = adapterFor({
+        broadcastHash: "repayhash",
+        decodePayload: {
+          tx_hash: "daemonhash0000000000000000000000000000000000000000000000000000",
+          type: "transfer",
+          pubkey: SIGNER,
+          nonce: 0,
+          fee: 500,
+          vin: [{ vtxo_id: INPUT_VTXO, value_sats: 6010 }],
+          vout: [
+            { owner: LENDER, amount: 5010 },
+            { owner: SIGNER, amount: 500 },
+          ],
+        },
+      });
+      // 501 units × 10 sats/unit = 5,010 sats, above MAX_TEST_SATS, but a
+      // repayment is already limited to the debt owed.
+      const result = await adapter.submitCreditTransition({
+        positionId: "pos_1",
+        action: "REPAY",
+        amount: 501,
+        txHex: REAL_TX_HEX,
+        vaultRef: VAULT,
+      });
+      expect(result.confirmed).toBe(true);
+      expect(result.txHash).toBe("repayhash");
+      expect(calls.some((call) => call.startsWith("broadcast:"))).toBe(true);
     });
 
     it("refuses to broadcast when the client cannot verify the outcome", async () => {
