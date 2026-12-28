@@ -238,7 +238,7 @@ export function configReadiness(): ReadinessReport {
       label: "Exposure cap",
       ok: env.maxTestSats() > 0,
       blocking: false,
-      detail: `a live transition may commit at most ${env.maxTestSats()} sats of obligation (amount × CREDIT_UNIT_SATS=${env.creditUnitSats()})`,
+      detail: `a live draw may commit at most ${env.maxTestSats()} sats of obligation (amount × CREDIT_UNIT_SATS=${env.creditUnitSats()}); repay is limited to the debt owed`,
       fix: "raise MAX_TEST_SATS for a larger funded vault",
     }),
   );

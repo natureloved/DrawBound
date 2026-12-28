@@ -33,8 +33,9 @@ import {
  *     mode (`ALLOW_ANY_SIGNET_VAULT=true`, never on mainnet) skips that static
  *     membership check. Fixture-style refs are refused, and so is a transition
  *     that does not say which vault it moves value for.
- *  3. **Exposure cap**, the obligation a live transition creates
+ *  3. **Exposure cap**, the obligation a live DRAW creates
  *     (`amount × CREDIT_UNIT_SATS`) must fit `MAX_TEST_SATS` on testnet.
+ *     REPAY is exempt: a repayment is already limited to the debt owed.
  *  4. **Payload shape**, hex, plausible size, and never the synthetic `dbdemo01`
  *     rehearsal artifact.
  *  5. **Network attestation**, the daemon must itself advertise the chain id
@@ -255,10 +256,11 @@ export class LiveTachiAdapter implements TachiAdapter {
     }
     this.assertVaultBinding(input.vaultRef);
 
-    // Exposure cap. `amount` is in credit UNITS; the sats a transition commits is
-    // amount × CREDIT_UNIT_SATS, which is what MAX_TEST_SATS bounds. Testnet only:
-    // a mainnet deployment that opted in is not sandboxed by a test cap.
-    if (this.network !== "mainnet") {
+    // Exposure cap for DRAW. `amount` is in credit UNITS; the sats a draw
+    // commits is amount × CREDIT_UNIT_SATS, which is what MAX_TEST_SATS bounds.
+    // REPAY is already limited to the debt owed, so the test cap does not apply.
+    // Testnet only: a mainnet deployment that opted in is not sandboxed by a test cap.
+    if (this.network !== "mainnet" && input.action === "DRAW") {
       const obligationSats = Math.abs(Math.trunc(input.amount)) * env.creditUnitSats();
       if (obligationSats > env.maxTestSats()) {
         throw new TachiLiveError(

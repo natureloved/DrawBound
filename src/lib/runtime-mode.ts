@@ -23,6 +23,10 @@ export type VaultConnectConfig = {
   allowAnySignetVault?: boolean;
   /** Public keys and amount units for browser wallet signing. Never includes secrets. */
   liveSigning?: LiveSigningPublicConfig;
+  /** Configured chain, used to scope the live signet per-draw test cap. */
+  network: "signet" | "regtest" | "mainnet";
+  /** Live DRAW obligation ceiling in sats. Same value as /api/health policy.maxTestSats. */
+  maxTestSats: number;
 };
 
 /**
@@ -43,5 +47,7 @@ export async function readVaultConnectConfig(): Promise<VaultConnectConfig> {
     ...(liveVaultRef ? { liveVaultRef } : {}),
     ...(allowAnySignetVault ? { allowAnySignetVault: true } : {}),
     ...(liveSigning ? { liveSigning } : {}),
+    network: env.network(),
+    maxTestSats: env.maxTestSats(),
   };
 }
