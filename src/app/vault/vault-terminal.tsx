@@ -1711,7 +1711,7 @@ export function VaultTerminal({
                   </span>
                 </div>
                 <p className="text-[11px] font-mono text-[var(--text-dim)] leading-relaxed">
-                  Pasting a signed txHex is the primary live draw path while draws are self-funded. Taurus Vault 1.5.0 refuses self-transfers to the signer's own key, so Sign with Taurus Vault stays on Draw as a secondary action. Desktop users can still sign a repayment in one click. DrawBound verifies every txHex before broadcasting it.
+                  Pasting a signed txHex is the primary live draw path while draws are self-funded. Taurus Vault 1.5.0 refuses self-transfers to the signer&apos;s own key, so Sign with Taurus Vault stays on Draw as a secondary action. Desktop users can still sign a repayment in one click. DrawBound verifies every txHex before broadcasting it.
                   Draw principal is {(liveSigning?.creditUnitSats ?? satsPerUnit).toLocaleString()} sats per credit unit and pays the connected vault user key.
                   Repay principal pays the configured lender public key
                   {liveSigning?.lenderXonlyPubkey ? (

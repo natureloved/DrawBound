@@ -210,7 +210,7 @@ describe("live Draw button hierarchy", () => {
 
   it("explains that pasted txHex is the primary live draw path while draws are self-funded", () => {
     expect(drawControls).toContain("Pasting a signed txHex is the primary live draw path while draws are self-funded");
-    expect(drawControls).toContain("Taurus Vault 1.5.0 refuses self-transfers to the signer's own key");
+    expect(drawControls).toContain("Taurus Vault 1.5.0 refuses self-transfers to the signer&apos;s own key");
     expect(drawControls.includes("\u2014")).toBe(false);
     expect(drawControls).not.toMatch(/vercel\.app/i);
   });
